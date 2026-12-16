@@ -18,6 +18,7 @@ skills/
 ├── terminal-ui/            ターミナル UI 実装ガイド（JavaScript）
 ├── web-style/              ウェブサイトデザインスタイル
 ├── fluent-icon/            Fluent Design アイコン作成
+├── aws-diagram/            AWS 構成図の作成
 ├── log-design/             ログ設計
 ├── winui3-app/             WinUI3 デスクトップアプリ作成
 └── cloudformation-template/ AWS CloudFormation テンプレート設計
