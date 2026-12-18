@@ -9,6 +9,33 @@ C# と WinUI 3 で Windows デスクトップアプリを作る。ユーザー�
 
 [サンプルテンプレート](examples/README.md) に、ブランク、WebView2、Monaco Editor の単独でビルドできるプロジェクトを置いている。
 
+## 展開・実行前チェック
+
+ローカルに複製する場合は、リポジトリ直下からスキル全体をコピーする。展開先には既存の親フォルダーと未使用のフォルダー名を指定する。
+
+~~~powershell
+$root = 'C:\Projects\.skill'
+if (Test-Path -LiteralPath $root) { throw "Already exists: $root" }
+$files = git -C skills/winui3-app ls-files -- .
+if ($LASTEXITCODE -ne 0 -or !$files) { throw "Cannot list skill files" }
+foreach ($file in $files) {
+    $target = Join-Path $root $file
+    New-Item -ItemType Directory -Path (Split-Path $target) -Force -ErrorAction Stop | Out-Null
+    Copy-Item -LiteralPath "skills/winui3-app/$file" -Destination $target -ErrorAction Stop
+}
+~~~
+
+SKILL.md と同じ階層に次の一式があることを確認する。欠落時は同じ版の完全なスキルを直接使うか、別の空きパスに再展開する。
+
+- assets/WinUI3Template/ のプロジェクト、マニフェスト、App と MainWindow の XAML・コードビハインド、Assets/AppIcon.ico
+- scripts/ 直下の New-WinUI3App.ps1、pngs_to_ico.py、test-launch.ps1、capture-window.ps1、uia-click.ps1
+- references/ の coding-standards、troubleshooting、winui-blank-template、xaml-init-events、webview2、monaco-editor、hsis-installer の各 Markdown
+- examples/ の README.md、.gitignore と BlankApp、WebViewApp、EditorApp の各プロジェクト一式
+
+C# の実装・変更前に [コーディング規約](references/coding-standards.md) を読み、適用する。必要に応じて BlankApp の AppContent や WebView2・Monaco のサンプルと比較する。
+
+新規生成前に `-Destination`（既存の親）と `-Name`（新しい子）を合わせた最終パスが未作成であることを確認する。初回から対象の `-Platform` を明示する。
+
 ## 作業手順
 
 1. 依頼された機能、入力、操作、結果を確認し、「開発中のメモ」に従って記録する。既存プロジェクトがある場合は、まず構成と対象バージョンを確認し、既存の機能や配布方式を維持する。
@@ -18,7 +45,7 @@ C# と WinUI 3 で Windows デスクトップアプリを作る。ユーザー�
    .\scripts\New-WinUI3App.ps1 -Name MyApp -Destination C:\Projects -Platform x64
    ```
 
-   出力先には既存の親フォルダーを指定する。省略時は現在のフォルダー。名前は各部分が英大文字で始まる英数字・アンダースコアの識別子とし、ドット区切りも使える。同名フォルダーがあれば停止する。既定は x64 で、x86 と ARM64 も指定できる。非パッケージ構成で Windows App SDK を同梱する。アプリの表示名は生成後に Window.Title で調整する。
+   この例では `C:\Projects\MyApp\MyApp.csproj` ができる。`-Destination` を省くと現在地の直下に生成される。ビルド後は `obj/` がロックされることがあるため、スキル内で生成して移動する手順を避ける。名前は各部分が英大文字で始まる英数字・アンダースコアの識別子とし、ドット区切りも使える。同名フォルダーがあれば停止する。既定は x64 で、x86 と ARM64 も指定できる。非パッケージ構成で Windows App SDK を同梱する。アプリの表示名は生成後に Window.Title で調整する。
 
    Frame を使う場合は [公式 WinUI Blank App の生成と調整](references/winui-blank-template.md) を参照する。Windows App SDK 1.7 以降、.NET 8 以降、C# 12 以降を使う。次の項目をプロジェクトの `PropertyGroup` に設定する。既存プロジェクトでは互換性を確認し、必要な場合だけ変更する。
 
@@ -176,9 +203,9 @@ python "<スキルフォルダ>/scripts/pngs_to_ico.py" Assets
 
 `Assets/AppIcon.ico` が作られる。入力が欠けている、サイズが異なる、または RGBA でない場合はエラーになるので、PNG を修正して再実行する。配布方式に合わせてアプリアイコンを設定し、必要なら各サイズのデザインを個別に調整する。
 
-## コーディング規約とトラブルシューティング
+## トラブルシューティングと動作確認
 
-- C# の実装・変更前に [コーディング規約](references/coding-standards.md) を読み、適用する。
+- 起動確認には [test-launch.ps1](scripts/test-launch.ps1) に `-Project`、`-ExePath`、`-ExpectedTitle` を渡せる。テスト終了時にプロセスを終了するので、UI 操作と撮影には別途起動する。
 - 問題の調査時は [トラブルシューティング](references/troubleshooting.md) を読み、該当する手順を適用する。WinUI 3 固有の注意点と関連資料もここにまとめている。
 
 ## 完了前の確認

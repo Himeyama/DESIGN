@@ -39,8 +39,8 @@
 - `runtimeconfig.json` の Windows App SDK フレームワーク項目の有無だけで成否を判定しない。`NETSDK1198` は指定された発行プロファイルが見つからない警告であり、そのプロファイルの設定が適用されていない可能性がある。意図した設定が別途適用されているか確認し、一律に無害とみなさない。
 
 - `REGDB_E_CLASSNOTREG` や起動失敗では、配布方式、対象アーキテクチャ、必要なランタイムの配置・登録と初期化を確認する。Windows App SDK は既定でフレームワーク依存であり、ランタイムの存在だけで自己完結が無効になると決めつけない。既存の配布方式を維持する。自己完結が必要なアプリではアプリの `.csproj` に `<WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>` を設定し、対象構成の出力に `Microsoft.WindowsAppRuntime.dll` など必要なファイルがあるかと、実際の起動を確認する。.NET 自体の自己完結は別途 publish の設定が必要。機能によって追加の依存関係もある。詳細は [Windows App SDK 自己完結配布](https://learn.microsoft.com/windows/apps/package-and-deploy/self-contained-deploy/deploy-self-contained-apps) を参照する。
-- スクリーンショット取得が失敗した場合は、対話セッションで対象ウィンドウを開き、[capture-window.ps1](../scripts/capture-window.ps1) を試す。`PrintWindow` は環境や描画方式によって空白・不完全な画像になることがあるため、保存後に画像を目視確認し、失敗時は別の利用可能な画面キャプチャ手段を使う。
-- WinUI のコントロールは一般に Win32 子ウィンドウとして列挙できない。[uia-click.ps1](../scripts/uia-click.ps1) で UI Automation ツリーのテキスト取得やボタンの Invoke を試す。`AutomationProperties.Name` が設定された要素の UIA Name は表示テキストと異なりうる。取得結果を表示文字列と同一視しない。操作後はアプリの状態変化を確認する。
+- スクリーンショット取得が失敗した場合は、対話セッションで対象ウィンドウを開き、[capture-window.ps1](../scripts/capture-window.ps1) を試す。`PrintWindow` は環境や描画方式によって空白・不完全な画像になることがあるため、保存後に画像を目視確認し、失敗時は別の利用可能な画面キャプチャ手段を使う。保存した PNG はローカルで直接開く。画像を確認できなければ、UIA で確認した機能と、未確認の外観・DPI・テーマやタイトルバー操作を分けて報告する。
+- WinUI のコントロールは一般に Win32 子ウィンドウとして列挙できない。[uia-click.ps1](../scripts/uia-click.ps1) で UI Automation ツリーのテキスト取得やボタンの Invoke を試す。`AutomationProperties.Name` が設定された要素の UIA Name は表示テキストと異なりうる。例えばカウント表示の TextBlock に固定の Name を付けると値を取得できない場合がある。識別には `AutomationProperties.AutomationId` を使い、必要な読み上げ情報を保ちながら、表示テキストをそのまま読ませるか値を含む名前に更新する。操作後はアプリの状態変化を確認する。
 
 ## WinUI 3 で迷いやすい点
 

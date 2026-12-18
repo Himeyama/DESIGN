@@ -211,6 +211,19 @@ get_destination_root() {
     fi
 }
 
+download_skill_directory() {
+    local remote="$1" dest="$2" entries rows kind file
+    entries="$(get_github_directory "$remote")" || return 1
+    rows="$(jq -er '.[] | [.type, .name] | @tsv' <<< "$entries")" || return 1
+    mkdir -p "$dest" || return 1
+    while IFS=$'\t' read -r kind file; do
+        case "$kind" in
+            dir) download_skill_directory "$remote/$file" "$dest/$file" || return 1 ;;
+            file) curl -fsSL "$RAW_ROOT/$remote/$file" -o "$dest/$file" || return 1 ;;
+        esac
+    done <<< "$rows"
+}
+
 install_skill() {
     local name="$1"
     local destination_root="$2"
@@ -237,12 +250,18 @@ install_skill() {
     skill_file="$(echo "$entries" | jq -r 'first(.[] | select(.type == "file" and (.name | ascii_downcase) == "skill.md") | .name) // empty')"
 
     if [[ -n "$skill_file" ]]; then
-        curl -fsSL "$RAW_ROOT/skills/$name/$skill_file" -o "$dest_dir/SKILL.md"
+        curl -fsSL "$RAW_ROOT/skills/$name/$skill_file" -o "$dest_dir/SKILL.md" || return 1
     else
         echo "警告: $name に SKILL.md が見つかりませんでした。" >&2
+        return 1
     fi
 
-    if echo "$entries" | jq -e 'any(.[]; .type == "dir" and .name == "examples")' >/dev/null; then
+    if [[ "$name" == winui3-app ]]; then
+        local subdir
+        for subdir in assets scripts references examples; do
+            download_skill_directory "skills/$name/$subdir" "$dest_dir/$subdir" || return 1
+        done
+    elif echo "$entries" | jq -e 'any(.[]; .type == "dir" and .name == "examples")' >/dev/null; then
         local examples_dir="$dest_dir/examples"
         mkdir -p "$examples_dir"
 

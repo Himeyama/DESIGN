@@ -132,6 +132,22 @@
         return Join-Path (Get-Location).Path ".claude/skills"
     }
 
+    function Save-SkillDirectory {
+        param([string]$Remote, [string]$Local)
+        $entries = Get-GitHubDirectory -Path $Remote
+        if (-not $entries) { throw "Empty directory: $Remote" }
+        New-Item -ItemType Directory -Path $Local -Force | Out-Null
+        foreach ($entry in $entries) {
+            $path = Join-Path $Local $entry.name
+            $source = "$Remote/$($entry.name)"
+            if ($entry.type -eq "dir") {
+                Save-SkillDirectory -Remote $source -Local $path
+            } elseif ($entry.type -eq "file") {
+                Invoke-WebRequest -Uri "$RawRoot/$source" -OutFile $path
+            }
+        }
+    }
+
     function Install-Skill {
         param(
             [string]$Name,
@@ -159,6 +175,10 @@
                 Invoke-WebRequest -Uri "$RawRoot/skills/$Name/$($entry.name)" -OutFile $outFile
                 $skillFileFound = $true
             }
+            elseif ($Name -eq "winui3-app" -and $entry.type -eq "dir" -and
+                    $entry.name -in @("assets", "scripts", "references", "examples")) {
+                Save-SkillDirectory -Remote "skills/$Name/$($entry.name)" -Local (Join-Path $destDir $entry.name)
+            }
             elseif ($entry.type -eq "dir" -and $entry.name -eq "examples") {
                 $examplesDir = Join-Path $destDir "examples"
                 New-Item -ItemType Directory -Path $examplesDir -Force | Out-Null
@@ -175,6 +195,7 @@
 
         if (-not $skillFileFound) {
             Write-Warning "$Name に SKILL.md が見つかりませんでした。"
+            return $false
         }
 
         Write-Host "インストール完了: $Name -> $destDir"
