@@ -12,7 +12,15 @@ C# と WinUI 3 で Windows デスクトップアプリを作る。ユーザー�
 ## 作業手順
 
 1. 依頼された機能、入力、操作、結果を確認し、「開発中のメモ」に従って記録する。既存プロジェクトがある場合は、まず構成と対象バージョンを確認し、既存の機能や配布方式を維持する。
-2. 新規なら [公式 WinUI Blank App の生成と調整](references/winui-blank-template.md) を読み、検証済みテンプレート版と生成ファイルを確認する。Windows App SDK 1.7 以降、.NET 8 以降、C# 12 以降を使う。次の項目をプロジェクトの `PropertyGroup` に設定する。既存プロジェクトでは互換性を確認し、必要な場合だけ変更する。
+2. 新規の単一画面アプリには [同梱テンプレート](assets/WinUI3Template/) を使う。スキルのディレクトリから次のように実行する。
+
+   ```powershell
+   .\scripts\New-WinUI3App.ps1 -Name MyApp -Destination C:\Projects -Platform x64
+   ```
+
+   出力先には既存の親フォルダーを指定する。省略時は現在のフォルダー。名前は各部分が英大文字で始まる英数字・アンダースコアの識別子とし、ドット区切りも使える。同名フォルダーがあれば停止する。既定は x64 で、x86 と ARM64 も指定できる。非パッケージ構成で Windows App SDK を同梱する。アプリの表示名は生成後に Window.Title で調整する。
+
+   Frame を使う場合は [公式 WinUI Blank App の生成と調整](references/winui-blank-template.md) を参照する。Windows App SDK 1.7 以降、.NET 8 以降、C# 12 以降を使う。次の項目をプロジェクトの `PropertyGroup` に設定する。既存プロジェクトでは互換性を確認し、必要な場合だけ変更する。
 
    ```xml
    <Nullable>enable</Nullable>
@@ -21,7 +29,7 @@ C# と WinUI 3 で Windows デスクトップアプリを作る。ユーザー�
 
 上の `Platform` は x64 環境での既定例。新規アプリは対象環境に合う x86・x64・ARM64 の値を使い、プラットフォームを明示しない `dotnet run` が AnyCPU にならないよう設定する。明示された別のプラットフォームを維持し、既存の条件や RID と整合させる。自己完結構成では単数の `RuntimeIdentifier` も確認し、[トラブルシューティング](references/troubleshooting.md) に従って `Platform` と整合させる。起動プロファイルの `platform` だけに依存しない。既存アプリでも通常の `dotnet run` が失敗する場合は、配布方式と他の構成を維持して修正する。
 
-3. 新規の単一画面アプリでは、下の `MainWindow.xaml` と `MainWindow.xaml.cs` を基にウィンドウを作り、テンプレートの未使用 `MainPage` と参照を参照先の手順どおり整理する。両ファイルの `MyApp` をプロジェクトの名前空間に置き換える。既存アプリや `Frame` を使うアプリでは丸ごと上書きせず、画面を残したまま必要な行を統合する。
+3. 生成済みのウィンドウと起動処理を維持する。既存アプリや Frame を使うアプリでは、既存画面を残して必要な変更だけを統合する。
 4. 単一画面なら `AppContent`、`Frame` を使う場合は `MainPage.xaml` 内に、依頼された機能の UI と処理を実装する。ひな形だけで完了としない。状態を知らせる必要があるときはステータスバーに表示する。
 5. 新規アプリでは「アプリのアイコン」の手順でアイコンを作成し、実行ファイルと実行中のウィンドウに設定する。既存アプリは既存のアイコンを維持し、未設定の場合は作成・設定する。ユーザーがアイコン作成を不要とした場合は既定アイコンを使用し、「作成を省略する場合」に従う。
 6. 「バージョン管理」に従い、新規アプリの初回バージョンを設定する。コミットまたはリリースに向けて変更する場合も、ビルド前にバージョンを揃える。
@@ -67,7 +75,7 @@ git push origin refs/tags/v0.1.1
 
 - タイトルバーにはタイトル文字列とアイコンを表示しない。ドラッグ領域と Windows 標準の最小化・最大化・閉じるボタンを残す。`Window.Title` はタスクバーや Alt+Tab のウィンドウ名であり、タイトルバーにテキストを置くこととは別。
 - アプリ下端にテキスト 1 行分のステータスバーを置く。主コンテンツと別の行にし、必要な状態や操作結果だけを表示する。長文は省略表示する。
-- 初期サイズは **960 × 640 有効ピクセル**を目安にする。下のコードはウィンドウの DPI から物理ピクセルに変換し、モニターの作業領域に収める。処理するのは初期化時だけとし、ユーザーのリサイズを妨げない。保存済みのサイズや起動状態がある場合はそれを優先する。
+- 初期サイズは **960 × 640 有効ピクセル**を目安にする。同梱テンプレートはウィンドウの DPI から物理ピクセルに変換し、モニターの作業領域に収める。処理するのは初期化時だけとし、ユーザーのリサイズを妨げない。保存済みのサイズや起動状態がある場合はそれを優先する。
 - `app.manifest` の `<assembly>` 内に、既存の同じ設定がなければ次を追加し、Per-Monitor V2 を有効にする。既存の `<application>` や `<windowsSettings>` がある場合は中へ統合し、重複させない。
 
 ```xml
@@ -78,121 +86,9 @@ git push origin refs/tags/v0.1.1
 </application>
 ```
 
-### MainWindow.xaml
+### ウィンドウの実装
 
-単一画面の新規アプリでは以下を基にする。テンプレートの `Frame` と `MainPage` を残す場合は、[テンプレートの調整手順](references/winui-blank-template.md) に従う。`AppContent` 内にアプリのコントロールを配置する。
-
-```xml
-<Window
-    x:Class="MyApp.MainWindow"
-    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="アプリ">
-    <Window.SystemBackdrop>
-        <MicaBackdrop />
-    </Window.SystemBackdrop>
-
-    <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
-
-        <TitleBar x:Name="AppTitleBar" />
-
-        <Grid x:Name="AppContent" Grid.Row="1" Margin="24,16,24,24">
-            <!-- ここにアプリの操作画面を作る。 -->
-        </Grid>
-
-        <Border Grid.Row="2" MinHeight="32" Padding="24,6"
-                BorderThickness="0,1,0,0"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
-            <TextBlock x:Name="StatusText"
-                       Style="{ThemeResource CaptionTextBlockStyle}"
-                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                       AutomationProperties.LiveSetting="Polite" />
-        </Border>
-    </Grid>
-</Window>
-```
-
-### MainWindow.xaml.cs
-
-`InitializeComponent()` 後にタイトルバーを設定し、初期サイズを 1 回だけ設定する。テンプレートの `App.xaml` と `App.xaml.cs` の起動処理を維持し、未処理例外のログを追加する。[XAML 初期化中のイベント発火](references/xaml-init-events.md#未処理例外の記録) を参照する。
-
-```csharp
-using System;
-using System.IO;
-using System.Runtime.InteropServices;
-using Microsoft.UI.Windowing;
-using Microsoft.UI.Xaml;
-using Windows.Graphics;
-using WinRT.Interop;
-
-namespace MyApp;
-
-public sealed partial class MainWindow : Window
-{
-    public MainWindow()
-    {
-        InitializeComponent();
-        if (AppWindowTitleBar.IsCustomizationSupported())
-        {
-            ExtendsContentIntoTitleBar = true;
-            SetTitleBar(AppTitleBar);
-        }
-        else
-        {
-            AppTitleBar.Visibility = Visibility.Collapsed;
-        }
-
-        SetAppIcon();
-        SetInitialWindowSize();
-    }
-
-    void SetAppIcon()
-    {
-        string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
-        if (File.Exists(iconPath))
-        {
-            AppWindow.SetIcon(iconPath);
-        }
-    }
-
-    void SetStatus(string message) => StatusText.Text = message;
-
-    void SetInitialWindowSize()
-    {
-        const int baseDpi = 96;
-        const int defaultWidth = 960;
-        const int defaultHeight = 640;
-
-        IntPtr handle = WindowNative.GetWindowHandle(this);
-        uint dpi = GetDpiForWindow(handle);
-        double scale = dpi > 0 ? (double)dpi / baseDpi : 1;
-        int width = (int)Math.Round(defaultWidth * scale);
-        int height = (int)Math.Round(defaultHeight * scale);
-        DisplayArea? display = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest);
-
-        if (display is null)
-        {
-            AppWindow.Resize(new SizeInt32(width, height));
-            return;
-        }
-
-        RectInt32 workArea = display.WorkArea;
-        width = Math.Min(width, workArea.Width);
-        height = Math.Min(height, workArea.Height);
-        int x = workArea.X + (workArea.Width - width) / 2;
-        int y = workArea.Y + (workArea.Height - height) / 2;
-        AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
-    }
-
-    [DllImport("user32.dll")]
-    static extern uint GetDpiForWindow(IntPtr handle);
-}
-```
+[MainWindow.xaml](assets/WinUI3Template/MainWindow.xaml) と [MainWindow.xaml.cs](assets/WinUI3Template/MainWindow.xaml.cs) を共通の実装とする。[App.xaml.cs](assets/WinUI3Template/App.xaml.cs) は未処理例外を記録する。[初期化時の注意点](references/xaml-init-events.md) も参照する。
 
 このコードは Windows App SDK 1.7 以降の `TitleBar` を使う。対象環境でタイトルバーのカスタマイズが利用できない場合は、通常のタイトルバーへフォールバックし、タイトルとアイコンの非表示を保証できないことを報告する。対話コントロールをタイトルバーに追加する場合は、標準ボタンと重ねず、ドラッグ領域と入力領域を分ける。
 
