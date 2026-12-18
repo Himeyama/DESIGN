@@ -1,0 +1,4 @@
+interface:
+  display_name: "PNGをSVGに変換"
+  short_description: "PNGを編集可能なパスや図形に変換し、元画像と見比べて仕上げます"
+  default_prompt: "$png-to-svg でこのPNGを編集可能なSVGに変換し、元画像と比較してください。"
