@@ -19,7 +19,7 @@ C# と WinUI 3 で Windows デスクトップアプリを作る。ユーザー�
    <Platform Condition="'$(Platform)' == '' Or '$(Platform)' == 'AnyCPU'">x64</Platform>
    ```
 
-上の `Platform` は x64 環境での既定例。新規アプリは対象環境に合う x86・x64・ARM64 の値を使い、プラットフォームを明示しない `dotnet run` が AnyCPU にならないよう設定する。明示された別のプラットフォームを維持し、既存の条件や RID と整合させる。起動プロファイルの `platform` だけに依存しない。既存アプリでも通常の `dotnet run` が失敗する場合は、配布方式と他の構成を維持して修正する。
+上の `Platform` は x64 環境での既定例。新規アプリは対象環境に合う x86・x64・ARM64 の値を使い、プラットフォームを明示しない `dotnet run` が AnyCPU にならないよう設定する。明示された別のプラットフォームを維持し、既存の条件や RID と整合させる。自己完結構成では単数の `RuntimeIdentifier` も確認し、[トラブルシューティング](references/troubleshooting.md) に従って `Platform` と整合させる。起動プロファイルの `platform` だけに依存しない。既存アプリでも通常の `dotnet run` が失敗する場合は、配布方式と他の構成を維持して修正する。
 
 3. 新規の単一画面アプリでは、下の `MainWindow.xaml` と `MainWindow.xaml.cs` を基にウィンドウを作り、テンプレートの未使用 `MainPage` と参照を参照先の手順どおり整理する。両ファイルの `MyApp` をプロジェクトの名前空間に置き換える。既存アプリや `Frame` を使うアプリでは丸ごと上書きせず、画面を残したまま必要な行を統合する。
 4. 単一画面なら `AppContent`、`Frame` を使う場合は `MainPage.xaml` 内に、依頼された機能の UI と処理を実装する。ひな形だけで完了としない。状態を知らせる必要があるときはステータスバーに表示する。
@@ -271,73 +271,14 @@ python "<スキルフォルダ>/scripts/pngs_to_ico.py" Assets
 
 `Assets/AppIcon.ico` が作られる。入力が欠けている、サイズが異なる、または RGBA でない場合はエラーになるので、PNG を修正して再実行する。配布方式に合わせてアプリアイコンを設定し、必要なら各サイズのデザインを個別に調整する。
 
-## 配布と UI 検証のトラブルシューティング
+## コーディング規約とトラブルシューティング
 
-- `WindowsAppSDKSelfContained=true` のアプリで `dotnet run` 時に AnyCPU に関する MSBuild エラーが出た場合は、評価された `Platform` を確認し、対象環境に合う `x86`、`x64`、`ARM64` を指定する。既定値はプロジェクト構成によって異なる。例えば x64 で起動する場合は次を試し、ビルドと起動を確認する。
-
-  ```powershell
-  dotnet run --property:Platform=x64
-  ```
-
-  SDK のバージョンやプロジェクト構成によってコマンドのプロパティがビルドに反映されない場合は、アプリの `.csproj` で既定の `Platform` を対象アーキテクチャに設定し、再度ビルド・起動を確認する。既存のプラットフォーム選択や複数アーキテクチャの構成を壊さないよう条件と優先順位を確認する。
-
-  `Properties/launchSettings.json` のプロファイルに次のような `platform` を追加する場合も、他の設定を維持し、利用する IDE で実際の動作を確認する。`dotnet run` は起動プロファイルの `platform` を MSBuild の `Platform` に設定するとは限らないため、これだけを CLI の対処としない。
-
-  ```json
-  {
-    "profiles": {
-      "CounterApp (Unpackaged)": {
-        "commandName": "Project",
-        "platform": "x64"
-      }
-    }
-  }
-  ```
-
-
-- `REGDB_E_CLASSNOTREG` や起動失敗では、配布方式、対象アーキテクチャ、必要なランタイムの配置・登録と初期化を確認する。Windows App SDK は既定でフレームワーク依存であり、ランタイムの存在だけで自己完結が無効になると決めつけない。既存の配布方式を維持する。自己完結が必要なアプリではアプリの `.csproj` に `<WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>` を設定し、対象構成の出力に `Microsoft.WindowsAppRuntime.dll` など必要なファイルがあるかと、実際の起動を確認する。.NET 自体の自己完結は別途 publish の設定が必要。機能によって追加の依存関係もある。詳細は [Windows App SDK 自己完結配布](https://learn.microsoft.com/windows/apps/package-and-deploy/self-contained-deploy/deploy-self-contained-apps) を参照する。
-- スクリーンショット取得が失敗した場合は、対話セッションで対象ウィンドウを開き、[capture-window.ps1](scripts/capture-window.ps1) を試す。`PrintWindow` は環境や描画方式によって空白・不完全な画像になることがあるため、保存後に画像を目視確認し、失敗時は別の利用可能な画面キャプチャ手段を使う。
-- WinUI のコントロールは一般に Win32 子ウィンドウとして列挙できない。[uia-click.ps1](scripts/uia-click.ps1) で UI Automation ツリーのテキスト取得やボタンの Invoke を試す。`AutomationProperties.Name` が設定された要素の UIA Name は表示テキストと異なりうる。取得結果を表示文字列と同一視しない。操作後はアプリの状態変化を確認する。
-
-## C# の書き方
-
-- `var` を使わず型を明示する。生成は原則 `型 変数 = new();`。宣言型と生成型が異なる場合などは具体型を明示する。
-- 破棄するオブジェクトは原則 `using` 宣言を使う。適切な破棄のタイミングのために必要ならスコープを設ける。名前空間の `using` ディレクティブは通常どおり使う。
-- 配列やリストの初期化にはコレクション式 `[]`、`[要素, ...]` を使う。省略可能な `private` は書かない。
-- nullable を有効にし、値がない可能性を `?` と null 判定で扱う。警告を消すためだけに `!` を乱用しない。
-- 値の分岐は読みやすい範囲で switch 式にする。単純な関数やプロパティは `=>` で書く。型の判定と取り出しは `is` などのパターンマッチングを使う。
-
-```csharp
-List<string> names = ["Alice", "Bob"];
-List<string> results = new();
-using FileStream stream = File.OpenRead(path);
-
-if (sender is Button { Tag: string action })
-{
-    string label = action switch
-    {
-        "save" => "保存",
-        "close" => "閉じる",
-        _ => "その他"
-    };
-}
-
-static bool HasItems(int count) => count > 0;
-```
-
-## WinUI 3 で迷いやすい点
-
-- `SelectedIndex="0"` などの XAML 初期値が `InitializeComponent()` 中に `SelectionChanged` を発火させることがある。ハンドラーがまだ初期化されていない `x:Name` フィールドを参照すると `NullReferenceException` が発生する。初期値の設定とイベント購読は、参照先の準備ができてから行う。`combase.dll` や `0xC0000005` が記録された起動クラッシュも、例外のスタックから調べる。[XAML 初期化中のイベント発火](references/xaml-init-events.md) を参照する。
-
-- アプリの名前空間と .NET の型名は衝突しうる。例えば `Stopwatch` 名前空間で時間計測型を使う場合は `global::System.Diagnostics.Stopwatch stopwatch = new();` のように型を明示する。
-- UI 用の `DispatcherTimer` は `Microsoft.UI.Xaml.DispatcherTimer` を使う。WPF や UWP の API を WinUI 3 に移すときは、対象の Windows App SDK の API と名前空間を確認する。
-- WinUI 3 の `TextBlock` に `FontVariant` はない。数字を等幅に揃える場合は、対応フォントで `Typography.NumeralAlignment="Tabular"` を使い、実際の表示を確認する。
-- WinUI 3 の `WebView2` を使う場合は、[WebView2 の依存関係、初期化、ローカルコンテンツ](references/webview2.md) を参照する。
-- WinUI 3 にコードエディタを埋め込む場合は、[Monaco Editor の組み込み](references/monaco-editor.md) を参照する。
+- C# の実装・変更前に [コーディング規約](references/coding-standards.md) を読み、適用する。
+- 問題の調査時は [トラブルシューティング](references/troubleshooting.md) を読み、該当する手順を適用する。WinUI 3 固有の注意点と関連資料もここにまとめている。
 
 ## 完了前の確認
 
-- 自己完結を選択した場合は、対象のビルド・発行出力に必要なランタイムが含まれることと、実際の起動を確認する。
+- 自己完結を選択した場合は、対象のビルド・発行出力に必要なランタイムが含まれることを確認する。発行する場合は通常の `dotnet run` とは別に、実際の発行フォルダーの EXE から起動し、ウィンドウと主要操作を確認する。未検証の場合は理由を報告する。
 - 可能なら UI Automation で主要操作と状態変化を確認し、スクリーンショットを取得して目視確認する。自動化できない場合は別の手段を使い、未確認事項を報告する。数値操作がある場合は仕様に応じた境界値、負数の可否、リセットを確認する。
 
 - プロジェクトフォルダーから追加オプションなしの `dotnet run` でビルド・起動が成功する。実行不能な環境では未検証と理由を報告する。生成した実行ファイルを実際に起動し、ウィンドウが表示され、起動直後に終了せず、依頼された主要操作が動く。出力フォルダを別にした場合は、その実行ファイルを確認する。

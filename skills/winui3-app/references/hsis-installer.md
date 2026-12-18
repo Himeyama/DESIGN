@@ -135,7 +135,7 @@ $publishDir = Join-Path (Get-Location).Path "artifacts\publish-$appVersion"
 if (Test-Path -LiteralPath $publishDir) {
     throw 'Publish directory already exists; choose an empty directory.'
 }
-dotnet publish .\MyApp.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -p:PublishSingleFile=false -p:PublishTrimmed=false "-p:Version=$appVersion" -o $publishDir
+dotnet publish .\MyApp.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:WindowsPackageType=None -p:WindowsAppSDKSelfContained=true -p:PublishSingleFile=false -p:PublishTrimmed=false "-p:Version=$appVersion" -o $publishDir
 if ($LASTEXITCODE -ne 0) { throw 'Application publish failed.' }
 $requiredFiles = @("$appName.exe", "$appName.pri", 'App.xbf', 'MainWindow.xbf')
 if ($usesAppIcon) { $requiredFiles += 'Assets\AppIcon.ico' }
@@ -153,7 +153,7 @@ foreach ($file in $requiredFiles) {
 if ($LASTEXITCODE -ne 0) { throw 'Installer build failed.' }
 ```
 
-`.nsi` 内の `VIProductVersion` に 4 要素の Windows バージョンを渡すため、`$appVersion` は `0.1.0` のような 3 要素の数値（各 0～65535）とする。対応する Git タグを付ける場合は `v0.1.0` のように `v` を付ける。Windows App SDK の自己完結設定と .NET の `--self-contained true` は別々に必要。検査する `.pri`、`.xbf`、ICO の名前や配置が異なる場合は、そのアプリの実際の名前に合わせる。`Microsoft.UI.pri` など SDK 側の PRI だけでは不十分。
+`.nsi` 内の `VIProductVersion` に 4 要素の Windows バージョンを渡すため、`$appVersion` は `0.1.0` のような 3 要素の数値（各 0～65535）とする。対応する Git タグを付ける場合は `v0.1.0` のように `v` を付ける。Windows App SDK の自己完結設定と .NET の `--self-contained true` は別々に必要。`NETSDK1198` が出た場合は、見つからない発行プロファイルの設定が必要か確認し、適用漏れを調べる。検査する `.pri`、`.xbf`、ICO の名前や配置が異なる場合は、そのアプリの実際の名前に合わせる。`Microsoft.UI.pri` など SDK 側の PRI だけでは不十分。
 
 成功すると HSIS が `SETUP=...` に生成された EXE のパスを表示する。`Setup-日時-識別子` 配下の成果物を確認し、付随ファイルがある場合はフォルダーごと扱う。EXE 名は変更せず、変更が必要なら `OutFile` を変えて再生成する。
 
