@@ -7,11 +7,25 @@ description: Build or modify C# WinUI 3 Windows desktop apps using a title-free 
 
 C# と WinUI 3 で Windows デスクトップアプリを作る。ユーザーの今回の指示は、以下の既定ルールより優先する。
 
-[サンプルテンプレート](examples/README.md) に、ブランク、WebView2、Monaco Editor の単独でビルドできるプロジェクトを置いている。
+## スキルとサンプルのダウンロード
+
+**作業開始前に、サンプルを含む `skills/winui3-app/` 一式をダウンロードし、ローカルに展開したファイルを使う。** 必要な版の一式がすでに手元にある場合は、下のチェックで内容を確認して再利用する。
+
+未取得の場合は、保存先の親フォルダーで次を実行する。生成される `DESIGN` フォルダーには未使用の名前を指定する。
+
+~~~powershell
+git clone --depth 1 --filter=blob:none --sparse https://github.com/Himeyama/DESIGN.git DESIGN
+if ($LASTEXITCODE -ne 0) { throw "Clone failed" }
+git -C DESIGN sparse-checkout set skills/winui3-app
+if ($LASTEXITCODE -ne 0) { throw "Skill download failed" }
+Set-Location -LiteralPath .\DESIGN
+~~~
+
+取得した `skills/winui3-app/` をスキルのルートとして使う。[サンプル一覧](examples/README.md) から目的に合う BlankApp、WebViewApp、EditorApp を選び、ローカルのプロジェクトを開いて実装を参照する。動作を試す場合は各プロジェクトのフォルダーで一覧の手順に従ってビルド・実行する。
 
 ## 展開・実行前チェック
 
-ローカルに複製する場合は、リポジトリ直下からスキル全体をコピーする。展開先には既存の親フォルダーと未使用のフォルダー名を指定する。
+別の場所（例 `.skill`）に複製する場合は、リポジトリ直下からスキル全体をコピーする。展開先には既存の親フォルダーと未使用のフォルダー名を指定する。
 
 ~~~powershell
 $root = 'C:\Projects\.skill'
