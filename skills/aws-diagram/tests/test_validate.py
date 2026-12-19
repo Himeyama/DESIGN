@@ -1,0 +1,256 @@
+import importlib.util
+import base64
+import json
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+import urllib.parse
+import zlib
+import xml.etree.ElementTree as ET
+import sys
+
+spec = importlib.util.spec_from_file_location('validator', Path(__file__).parents[1] / 'scripts' / 'validate.py')
+validator = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(validator)
+sys.path.insert(0, str(Path(__file__).parents[1] / 'scripts'))
+import standoff
+
+
+def chunk(kind, data):
+    return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff)
+
+
+def png_with_xml(xml):
+    payload = b'mxGraphModel\0\0' + zlib.compress(urllib.parse.quote(xml).encode())
+    return validator.PNG + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 6, 0, 0, 0)) + chunk(b'zTXt', payload) + chunk(b'IEND', b'')
+
+
+PORTS = json.dumps([[a / 4, b / 4, 0] for a in range(5) for b in range(5) if a in (0, 4) or b in (0, 4)], separators=(',', ':'))
+XML = ('<mxGraphModel grid="1" gridSize="10" background="#FFFFFF"><root><mxCell id="0"/>'
+       '<mxCell id="1" parent="0"/><mxCell id="service" parent="1" vertex="1" value="RDS" '
+       'style="shape=mxgraph.aws4.rds;fontSize=12;verticalLabelPosition=bottom;outlineConnect=0;points=' + PORTS + ';">'
+       '<mxGeometry x="40" y="80" width="40" height="40" as="geometry"/></mxCell></root></mxGraphModel>')
+
+
+class ValidationTests(unittest.TestCase):
+    def test_png_embedded_source_matches(self):
+        with tempfile.TemporaryDirectory() as d:
+            png, source = Path(d) / 'graph.png', Path(d) / 'graph.drawio'
+            png.write_bytes(png_with_xml(XML))
+            source.write_text(XML, encoding='utf-8')
+            results = validator.validate(png, source)
+            self.assertTrue(any(r['code'] == 'source_compare' and r['status'] == 'PASS' for r in results))
+            self.assertFalse(any(r['status'] == 'FAIL' for r in results))
+            self.assertTrue(any(r['status'] == 'UNKNOWN' for r in results))
+
+    def test_source_mismatch_and_size_failure(self):
+        with tempfile.TemporaryDirectory() as d:
+            png, source = Path(d) / 'graph.png', Path(d) / 'graph.drawio'
+            png.write_bytes(png_with_xml(XML.replace('width="40"', 'width="30"')))
+            source.write_text(XML, encoding='utf-8')
+            codes = {r['code'] for r in validator.validate(png, source) if r['status'] == 'FAIL'}
+            self.assertTrue({'source_compare', 'icon_size'} <= codes)
+
+    def test_corrupt_png_is_rejected(self):
+        png = bytearray(png_with_xml(XML))
+        png[-1] ^= 1
+        with self.assertRaisesRegex(ValueError, 'CRC'):
+            validator.parse_png(bytes(png))
+
+    def test_parent_cycle_and_missing_edge(self):
+        graph = validator.diagrams(XML.replace('parent="1" vertex="1"', 'parent="service" vertex="1"'))[0]
+        report = []
+        validator.check_graph(graph, report, 1)
+        self.assertTrue(any(r['code'] == 'parent' and r['status'] == 'FAIL' for r in report))
+        with tempfile.TemporaryDirectory() as d:
+            req = Path(d) / 'req.json'
+            req.write_text('{"edges":[{"id":"missing","source":"service","target":"other"}]}')
+            validator.check_requirements([graph], req, report)
+            self.assertTrue(any(r['code'] == 'requirement' and r['status'] == 'FAIL' for r in report))
+
+    def test_invalid_port_and_outside_parent(self):
+        xml = XML.replace('<mxCell id="service"', '<mxCell id="box" parent="1" vertex="1"><mxGeometry x="0" y="0" width="50" height="50"/></mxCell><mxCell id="service"')
+        xml = xml.replace('parent="1" vertex="1" value="RDS"', 'parent="box" vertex="1" value="RDS"').replace('outlineConnect=0', 'outlineConnect=1')
+        report = []
+        validator.check_graph(validator.diagrams(xml)[0], report, 1)
+        self.assertTrue({'ports', 'containment'} <= {r['code'] for r in report if r['status'] == 'FAIL'})
+
+    def test_dns_waf_and_group_checks(self):
+        xml = XML.replace('</root>', '<mxCell id="route" value="Route 53" vertex="1" parent="1" style="shape=mxgraph.aws4.route_53"><mxGeometry x="0" y="0" width="40" height="40"/></mxCell><mxCell id="cf" value="CloudFront" vertex="1" parent="1" style="shape=mxgraph.aws4.cloudfront"><mxGeometry x="80" y="0" width="40" height="40"/></mxCell><mxCell id="waf" value="WAF" vertex="1" parent="1" style="shape=mxgraph.aws4.waf"><mxGeometry x="160" y="0" width="40" height="40"/></mxCell><mxCell id="group" vertex="1" parent="1" style="shape=mxgraph.aws4.group;grStroke=0;"><mxGeometry x="0" y="0" width="400" height="200"/></mxCell><mxCell id="dns" edge="1" parent="1" source="route" target="cf"><mxGeometry relative="1"/></mxCell><mxCell id="wafproxy" edge="1" parent="1" source="waf" target="service"><mxGeometry relative="1"/></mxCell></root>')
+        report = []
+        validator.check_graph(validator.diagrams(xml)[0], report, 1)
+        codes = {r['code'] for r in report if r['status'] == 'FAIL'}
+        self.assertTrue({'dns_as_proxy', 'waf_as_proxy', 'group_border'} <= codes)
+
+    def test_rendered_icon_and_line_collisions(self):
+        xml = XML.replace('</root>', '<mxCell id="group" vertex="1" parent="1" style="shape=mxgraph.aws4.group;dashed=1;"><mxGeometry x="0" y="0" width="400" height="200"/></mxCell><mxCell id="edge1" edge="1" parent="1" source="service" target="service"><mxGeometry relative="1"/></mxCell><mxCell id="edge2" edge="1" parent="1" source="service" target="service"><mxGeometry relative="1"/></mxCell></root>')
+        graph = validator.diagrams(xml)[0]
+        svg = ET.Element('svg', content=xml)
+        group = ET.SubElement(svg, 'g', {'data-cell-id':'group'})
+        ET.SubElement(group, 'path', d='M 0 0 L 400 0')
+        for ident, line in [('edge1','M 0 100 L 100 100'), ('edge2','M 20 100 L 120 100')]:
+            el = ET.SubElement(svg, 'g', {'data-cell-id':ident})
+            ET.SubElement(el, 'path', {'d':line, 'pointer-events':'stroke'})
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'rendered.svg'
+            ET.ElementTree(svg).write(path, encoding='utf-8')
+            report = []
+            validator.check_rendered_svg(path, [graph], report)
+            codes = {r['code'] for r in report if r['status'] == 'FAIL'}
+            self.assertTrue({'rendered_icon_overlap', 'rendered_edge_overlap'} <= codes)
+
+    def test_connection_positions_by_side(self):
+        for values, valid in [([.5], True), ([.25,.75], True), ([.25,.5,.75], True),
+                              ([.25], False), ([.5,.75], False), ([.25,.25], False),
+                              ([.25,.5,.75,.5], False)]:
+            edges = ''.join(f'<mxCell id="e{i}" edge="1" parent="1" source="service" target="sink" style="exitX=1;exitY={v};strokeColor=#000000;edgeStyle=orthogonalEdgeStyle;rounded=1;endArrow=block;jumpStyle=arc;"><mxGeometry relative="1"/></mxCell>' for i,v in enumerate(values))
+            xml = XML.replace('</root>', '<mxCell id="sink" vertex="1" parent="1"><mxGeometry x="200" y="200" width="40" height="40"/></mxCell>' + edges + '</root>')
+            report = []
+            validator.check_graph(validator.diagrams(xml)[0], report, 1)
+            bad = any(r['code'] == 'port_distribution' and r['status'] == 'FAIL' for r in report)
+            self.assertEqual(bad, not valid, values)
+        xml = XML.replace('</root>', '<mxCell id="sink" vertex="1" parent="1"><mxGeometry x="200" y="200" width="40" height="40"/></mxCell><mxCell id="a" edge="1" parent="1" source="service" target="sink" style="exitX=0;exitY=0.5"/><mxCell id="b" edge="1" parent="1" source="service" target="sink" style="exitX=1;exitY=0.5"/></root>')
+        report = []
+        validator.check_graph(validator.diagrams(xml)[0], report, 1)
+        self.assertFalse(any(r['code'] == 'port_distribution' for r in report))
+
+    def test_whitespace_warnings_and_threshold(self):
+        second = ('<mxCell id="service2" parent="group" vertex="1" value="S3" '
+                  'style="shape=mxgraph.aws4.s3;fontSize=12;verticalLabelPosition=bottom;outlineConnect=0;points=' + PORTS + ';">'
+                  '<mxGeometry x="440" y="80" width="40" height="40"/></mxCell>')
+        group = '<mxCell id="group" parent="1" vertex="1" style="shape=mxgraph.aws4.group;dashed=1;grStroke=1;"><mxGeometry x="40" y="40" width="800" height="600"/></mxCell>'
+        xml = XML.replace('<mxCell id="service"', group + '<mxCell id="service"').replace('id="service" parent="1"', 'id="service" parent="group"').replace('</root>', second + '</root>')
+        graph = validator.diagrams(xml)[0]
+        report = []
+        validator.check_graph(graph, report, 1, max_whitespace=8)
+        codes = {r['code'] for r in report if r['status'] == 'WARN'}
+        self.assertTrue({'group_whitespace', 'service_whitespace'} <= codes)
+        report = []
+        validator.check_graph(graph, report, 1, max_whitespace=30)
+        self.assertFalse(any(r['code'] in ('group_whitespace', 'service_whitespace') for r in report))
+
+    def test_whitespace_checks_vertical_neighbors(self):
+        second = ('<mxCell id="service2" parent="1" vertex="1" value="S3" '
+                  'style="shape=mxgraph.aws4.s3;fontSize=12;verticalLabelPosition=bottom;outlineConnect=0;points=' + PORTS + ';">'
+                  '<mxGeometry x="40" y="520" width="40" height="40"/></mxCell>')
+        report = []
+        validator.check_graph(validator.diagrams(XML.replace('</root>', second + '</root>'))[0], report, 1)
+        self.assertTrue(any(r['code'] == 'service_whitespace' and 'vertical' in r['detail'] for r in report))
+
+    def test_group_grid_padding_and_sibling_spacing(self):
+        def group(ident, parent, x, y, width, height):
+            return (f'<mxCell id="{ident}" parent="{parent}" vertex="1" style="shape=mxgraph.aws4.group;dashed=1;grStroke=1;">'
+                    f'<mxGeometry x="{x}" y="{y}" width="{width}" height="{height}"/></mxCell>')
+        outer = group('outer', '1', 40, 40, 400, 400)
+        first = group('first', 'outer', 40, 40, 120, 120)
+        second = group('second', 'outer', 200, 40, 120, 120)
+        good = validator.diagrams(XML.replace('</root>', outer + first + second + '</root>'))[0]
+        report = []
+        validator.check_graph(good, report, 1)
+        self.assertFalse(any(r['code'] in ('group_alignment', 'group_padding', 'group_padding_grid', 'group_spacing') for r in report))
+        bad = validator.diagrams(XML.replace('</root>', outer + first + group('second', 'outer', 180, 20, 120, 120) + '</root>'))[0]
+        report = []
+        validator.check_graph(bad, report, 1)
+        self.assertTrue({'group_alignment', 'group_padding', 'group_spacing'} <= {r['code'] for r in report if r['status'] == 'FAIL'})
+
+    def test_rendered_group_icon_collision(self):
+        xml = XML.replace('</root>', '<mxCell id="group" vertex="1" parent="1" style="shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_vpc2;dashed=1;"><mxGeometry x="0" y="0" width="400" height="200"/></mxCell><mxCell id="edge" edge="1" parent="1" source="service" target="service"><mxGeometry relative="1"/></mxCell></root>')
+        graph = validator.diagrams(xml)[0]
+        svg = ET.Element('svg', content=xml)
+        group = ET.SubElement(svg, 'g', {'data-cell-id':'group'})
+        ET.SubElement(group, 'path', d='M 0 0 L 400 0')
+        edge = ET.SubElement(svg, 'g', {'data-cell-id':'edge'})
+        ET.SubElement(edge, 'path', {'d':'M 0 10 L 100 10', 'pointer-events':'stroke'})
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'rendered.svg'
+            ET.ElementTree(svg).write(path, encoding='utf-8')
+            report = []
+            validator.check_rendered_svg(path, [graph], report)
+            self.assertTrue(any(r['code'] == 'rendered_icon_overlap' and 'group:group-icon' in r['detail'] for r in report))
+
+    def test_rendered_group_border_overlap_and_crossing(self):
+        xml = XML.replace('</root>', '<mxCell id="group" vertex="1" parent="1" style="shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_vpc2;dashed=1;"><mxGeometry x="0" y="0" width="400" height="200"/></mxCell><mxCell id="edge" edge="1" parent="1" source="service" target="service"><mxGeometry relative="1"/></mxCell></root>')
+        graph = validator.diagrams(xml)[0]
+        svg = ET.Element('svg', content=xml)
+        group = ET.SubElement(svg, 'g', {'data-cell-id':'group'})
+        ET.SubElement(group, 'path', d='M 0 0 L 400 0')
+        edge = ET.SubElement(svg, 'g', {'data-cell-id':'edge'})
+        path = ET.SubElement(edge, 'path', {'d':'M 50 0 L 100 0', 'pointer-events':'stroke'})
+        with tempfile.TemporaryDirectory() as directory:
+            file = Path(directory) / 'rendered.svg'
+            ET.ElementTree(svg).write(file, encoding='utf-8')
+            report = []
+            validator.check_rendered_svg(file, [graph], report)
+            self.assertTrue(any(r['code'] == 'rendered_group_border_overlap' for r in report))
+            path.set('d','M 60 -10 L 60 10')
+            ET.ElementTree(svg).write(file, encoding='utf-8')
+            report = []
+            validator.check_rendered_svg(file, [graph], report)
+            self.assertFalse(any(r['code'] == 'rendered_group_border_overlap' for r in report))
+
+    def test_bottom_connection_and_label_collision(self):
+        xml = XML.replace('</root>', '<mxCell id="group" vertex="1" parent="1" style="shape=mxgraph.aws4.group;dashed=1;"><mxGeometry x="0" y="0" width="400" height="200"/></mxCell><mxCell id="edge" edge="1" parent="1" source="service" target="service" style="exitX=0.5;exitY=1;entryX=0;entryY=0.5;strokeColor=#000000;edgeStyle=orthogonalEdgeStyle;rounded=1;jumpStyle=arc;endArrow=block;"><mxGeometry relative="1"/></mxCell></root>')
+        graph = validator.diagrams(xml)[0]
+        report=[]
+        validator.check_graph(graph,report,1)
+        self.assertFalse(any(r['code'] in ('port_position','port_distribution') and r['status'] == 'FAIL' for r in report))
+        pixels = b''.join(b'\0' + b''.join(bytes((0,0,0,255 if (x,y)==(5,5) else 0)) for x in range(10)) for y in range(10))
+        raster = validator.PNG + chunk(b'IHDR',struct.pack('>IIBBBBB',10,10,8,6,0,0,0)) + chunk(b'IDAT',zlib.compress(pixels)) + chunk(b'IEND',b'')
+        svg=ET.Element('svg',content=xml)
+        group=ET.SubElement(svg,'g',{'data-cell-id':'group'})
+        ET.SubElement(group,'path',d='M 0 0 L 400 0')
+        service=ET.SubElement(svg,'g',{'data-cell-id':'service'})
+        ET.SubElement(service,'image',{'x':'40','y':'120','width':'40','height':'40','{http://www.w3.org/1999/xlink}href':'data:image/png;base64,'+base64.b64encode(raster).decode()})
+        edge=ET.SubElement(svg,'g',{'data-cell-id':'edge'})
+        path=ET.SubElement(edge,'path',{'d':'M 62 120 L 62 160','pointer-events':'stroke'})
+        with tempfile.TemporaryDirectory() as directory:
+            file=Path(directory)/'rendered.svg'
+            ET.ElementTree(svg).write(file,encoding='utf-8')
+            report=[]; validator.check_rendered_svg(file,[graph],report)
+            self.assertTrue(any(r['code']=='rendered_label_overlap' for r in report))
+            path.set('d','M 50 120 L 50 130 L 62 130 L 62 120')
+            ET.ElementTree(svg).write(file,encoding='utf-8')
+            report=[]; validator.check_rendered_svg(file,[graph],report)
+            self.assertFalse(any(r['code']=='rendered_label_overlap' for r in report))
+            ET.SubElement(edge,'path',{'d':'M 58 139 L 66 139 L 62 146 Z','pointer-events':'all','fill':'#000000'})
+            ET.ElementTree(svg).write(file,encoding='utf-8')
+            report=[]; validator.check_rendered_svg(file,[graph],report)
+            self.assertTrue(any(r['code']=='rendered_label_overlap' for r in report))
+
+    def test_arrowhead_below_label_standoff(self):
+        xml = XML.replace('</root>', '<mxCell id="group" vertex="1" parent="1" style="shape=mxgraph.aws4.group;dashed=1;"><mxGeometry x="0" y="0" width="400" height="200"/></mxCell><mxCell id="anchor" vertex="1" parent="service" awsLabelAnchorFor="service" style="opacity=0;"><mxGeometry x="0.5" y="1" width="2" height="2" relative="1"/></mxCell><mxCell id="edge" edge="1" parent="1" source="service" target="anchor"><mxGeometry relative="1"/></mxCell></root>')
+        graph=validator.diagrams(xml)[0]; svg=ET.Element('svg',content=xml)
+        group=ET.SubElement(svg,'g',{'data-cell-id':'group'}); ET.SubElement(group,'path',d='M 0 0 L 400 0')
+        pixels=b''.join(b'\0'+b''.join(bytes((0,0,0,255 if (x,y)==(5,5) else 0)) for x in range(10)) for y in range(10))
+        raster=validator.PNG+chunk(b'IHDR',struct.pack('>IIBBBBB',10,10,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(pixels))+chunk(b'IEND',b'')
+        service=ET.SubElement(svg,'g',{'data-cell-id':'service'})
+        ET.SubElement(service,'image',{'x':'40','y':'120','width':'40','height':'40','{http://www.w3.org/1999/xlink}href':'data:image/png;base64,'+base64.b64encode(raster).decode()})
+        edge=ET.SubElement(svg,'g',{'data-cell-id':'edge'})
+        ET.SubElement(edge,'path',{'d':'M 62 170 L 62 152','pointer-events':'stroke'})
+        head=ET.SubElement(edge,'path',{'d':'M 58 151 L 66 151 L 62 147 Z','pointer-events':'all','fill':'#000000'})
+        with tempfile.TemporaryDirectory() as directory:
+            file=Path(directory)/'rendered.svg'; ET.ElementTree(svg).write(file,encoding='utf-8')
+            report=[]; validator.check_rendered_svg(file,[graph],report)
+            self.assertTrue(any(r['code']=='rendered_standoff' and r['status']=='PASS' for r in report))
+            head.set('d','M 58 139 L 66 139 L 62 135 Z'); ET.ElementTree(svg).write(file,encoding='utf-8')
+            report=[]; validator.check_rendered_svg(file,[graph],report)
+            self.assertTrue(any(r['code']=='rendered_standoff' and r['status']=='FAIL' for r in report))
+
+    def test_standoff_works_for_different_services_and_counts_bottom_ports(self):
+        for shape,label in (('s3','S3'),('ec2','インスタンス'),('cloudfront','CloudFront')):
+            xml = XML.replace('shape=mxgraph.aws4.rds', 'shape=mxgraph.aws4.'+shape).replace('value="RDS"','value="'+label+'"')
+            xml = xml.replace('</root>', '<mxCell id="origin" vertex="1" parent="1"><mxGeometry x="240" y="240" width="40" height="40"/></mxCell><mxCell id="edge" edge="1" parent="1" source="origin" style="strokeColor=#000000;edgeStyle=orthogonalEdgeStyle;rounded=1;jumpStyle=arc;endArrow=block;"><mxGeometry relative="1"/></mxCell></root>')
+            graph=validator.diagrams(xml)[0]
+            before=next(c for c in graph.iter('mxCell') if c.get('id')=='service')
+            style=before.get('style'); geom=ET.tostring(before.find('mxGeometry'))
+            anchor=standoff.attach(graph,'edge','service',19,.5,[(80,200)])
+            after=next(c for c in graph.iter('mxCell') if c.get('id')=='service')
+            self.assertEqual((after.get('style'),ET.tostring(after.find('mxGeometry'))),(style,geom))
+            self.assertEqual(next(c for c in graph.iter('mxCell') if c.get('id')=='edge').get('target'),anchor)
+            report=[]; validator.check_graph(graph,report,1)
+            self.assertFalse(any(r['status']=='FAIL' and r['code'] in ('label_standoff','port_distribution','edge_endpoint') for r in report))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -261,6 +261,9 @@ install_skill() {
         for subdir in assets scripts references examples; do
             download_skill_directory "skills/$name/$subdir" "$dest_dir/$subdir" || return 1
         done
+    elif [[ "$name" == aws-diagram ]]; then
+        download_skill_directory "skills/$name/scripts" "$dest_dir/scripts" || return 1
+        download_skill_directory "skills/$name/examples" "$dest_dir/examples" || return 1
     elif echo "$entries" | jq -e 'any(.[]; .type == "dir" and .name == "examples")' >/dev/null; then
         local examples_dir="$dest_dir/examples"
         mkdir -p "$examples_dir"

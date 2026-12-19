@@ -175,7 +175,7 @@
                 Invoke-WebRequest -Uri "$RawRoot/skills/$Name/$($entry.name)" -OutFile $outFile
                 $skillFileFound = $true
             }
-            elseif ($Name -eq "winui3-app" -and $entry.type -eq "dir" -and
+            elseif ($Name -in @("winui3-app", "aws-diagram") -and $entry.type -eq "dir" -and
                     $entry.name -in @("assets", "scripts", "references", "examples")) {
                 Save-SkillDirectory -Remote "skills/$Name/$($entry.name)" -Local (Join-Path $destDir $entry.name)
             }
