@@ -24,7 +24,7 @@ pwsh -NoProfile -File ./scripts/setup.ps1 -Install -DownloadIcons -CheckOnline
 
 ## 機械検証
 
-編集可能な `.drawio.png` の書き出し後に、元の `.drawio` とともに次を実行する。スクリプトは uv 0.8.0 以上を優先し、利用できない場合は Python 3.9 以上を探す。uv は必要に応じ Python を取得するため、未導入時はネットワークが必要。検証本体に追加パッケージは不要。
+編集可能な `.drawio.png` の書き出し後に、元の `.drawio` とともに次を実行する。スクリプトは uv 0.8.0 以上を優先し、利用できない場合は Python 3.9 以上、さらに Node.js 20 以上（`./scripts` で `npm ci` 済み）の順に探す。`-Runtime auto|python|node` で実行環境を指定できる。uv は必要に応じ Python を取得するため、未導入時はネットワークが必要。Python 版の検証本体に追加パッケージは不要。
 
 ```powershell
 pwsh -NoProfile -File ./scripts/validate.ps1 ./architecture.drawio.png -Source ./architecture.drawio
@@ -57,12 +57,14 @@ uv が利用できない場合は Python 3.9 以上の `python` で同じスク�
 
 ### Node.js モジュール
 
-検証ロジックは Node.js 20 以上の ES モジュールとしても提供されている（CLI スクリプトおよび `validate.ps1` からの Node.js 実行は未提供のため、コマンドライン実行には引き続き上記の `validate.ps1` と `standoff.py` を使用する）。Node.js と依存パッケージ（`saxes`）は `setup.ps1` の対象外のため、利用時は次を実行して依存を導入する。
+機械検証の CLI は Node.js 20 以上にも対応しており、`validate.ps1 -Runtime node` または `node ./scripts/validate.mjs` で実行できる（`standoff.py` に相当する Node.js CLI は未提供のため、透過接続点の追加には引き続き `standoff.py` を使用する）。Node.js と依存パッケージ（`saxes`）は `setup.ps1` の対象外のため、利用時は次を実行して依存を導入する。
 
 ```powershell
 npm ci --prefix ./scripts
+pwsh -NoProfile -File ./scripts/validate.ps1 ./architecture.drawio.png -Source ./architecture.drawio -Runtime node
 ```
 
+- [scripts/validate.mjs](scripts/validate.mjs) — `validate.py` と同等のオプション・出力形式・終了コードを持つ CLI エントリポイント
 - [scripts/diagram-io.mjs](scripts/diagram-io.mjs) — PNG/XML の読み書き、`canonical` 比較、`labelAlphaBounds` によるラベル PNG の不透明領域取得、`libraryHashes` による公式 SVG ライブラリのハッシュ収集
 - [scripts/diagram-graph.mjs](scripts/diagram-graph.mjs) — `checkGraph`・`checkRequirements` による XML・座標・余白・接続の検証、およびスタイル・境界・経路計算ヘルパー
 - [scripts/diagram-rendered.mjs](scripts/diagram-rendered.mjs) — `checkRenderedSvg` による XML 埋め込み SVG の線・矢じり・ラベル・グループ見出しの交差検証
