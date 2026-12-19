@@ -44,6 +44,13 @@ class ValidationTests(unittest.TestCase):
             self.assertFalse(any(r['status'] == 'FAIL' for r in results))
             self.assertTrue(any(r['status'] == 'UNKNOWN' for r in results))
 
+    def test_export_may_omit_connectable_default(self):
+        original = validator.diagrams(XML.replace('id="service"', 'id="service" connectable="1"'))[0]
+        exported = validator.diagrams(XML)[0]
+        disconnected = validator.diagrams(XML.replace('id="service"', 'id="service" connectable="0"'))[0]
+        self.assertEqual(validator.canonical(original), validator.canonical(exported))
+        self.assertNotEqual(validator.canonical(disconnected), validator.canonical(exported))
+
     def test_source_mismatch_and_size_failure(self):
         with tempfile.TemporaryDirectory() as d:
             png, source = Path(d) / 'graph.png', Path(d) / 'graph.drawio'

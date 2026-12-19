@@ -93,7 +93,11 @@ def diagrams(xml):
 
 
 def canonical(element):
-    return (element.tag, tuple(sorted(element.attrib.items())), (element.text or '').strip(),
+    attributes = element.attrib
+    if element.tag == 'mxCell' and attributes.get('connectable') == '1':
+        # draw.io omits the default value when re-encoding cells.
+        attributes = {key: value for key, value in attributes.items() if key != 'connectable'}
+    return (element.tag, tuple(sorted(attributes.items())), (element.text or '').strip(),
             tuple(canonical(child) for child in element))
 
 
@@ -771,7 +775,12 @@ def check_rendered_svg(path, graphs, report):
         if not scaling_group(cells[group_id]):
             continue
         headers = group_headers[group_id]
-        for member in scaling_members(cells[group_id], cells):
+        members = scaling_members(cells[group_id], cells)
+        for ident, icon in vertex_bounds.items():
+            if ident not in group_bounds and ident not in members and intersects(icon, bounds):
+                add('FAIL', 'rendered_asg_nonmember',
+                    f'Auto Scaling group {group_id} encloses or overlaps an unlisted service', ident)
+        for member in members:
             if member in vertex_bounds and headers:
                 header_bottom = max(rect[3] for rect in headers)
                 if vertex_bounds[member][1] - header_bottom < grid - .5:
@@ -868,6 +877,11 @@ def check_rendered_svg(path, graphs, report):
                 else: high=min(high,v)
                 if low>high: return False
         return True
+    for ident, label in label_bounds.items():
+        for group_id, a, b in group_borders:
+            if group_id != ident and hits(a, b, (ident, *label)):
+                add('FAIL', 'rendered_border_label_overlap', f'Group boundary {group_id} crosses the label', ident)
+
     collisions=set(); label_collisions=set(); overlaps=set(); border_overlaps=set()
     for idx,(ident,a,b) in enumerate(segments):
         for rect in rects:
