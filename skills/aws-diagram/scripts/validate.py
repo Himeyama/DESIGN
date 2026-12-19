@@ -330,6 +330,12 @@ def check_graph(graph, report, page, library_hashes=None, max_whitespace=8):
                                    'right': right - max(c[3] for c in children),
                                    'top': min(c[2] for c in children) - py,
                                    'bottom': bottom - max(c[4] for c in children)}
+                        for child, left, top, child_right, child_bottom in children:
+                            if is_service(style_map(child.get('style', ''))):
+                                gaps = (left-px, top-py, right-child_right, bottom-child_bottom)
+                                if min(gaps) < unit - 1e-6:
+                                    add('FAIL', 'service_padding',
+                                        f'Service icon must be at least 1 gdot inside group {parent_id}', child.get('id'))
                         for side, distance in margins.items():
                             if distance > threshold:
                                 add('WARN', 'group_whitespace', f'{side} margin to child rectangles is {distance/unit:g} gdot (threshold {max_whitespace:g}); review labels and routes', parent_id)
@@ -553,39 +559,102 @@ def check_rendered_svg(path, graphs, report):
     if offset is None:
         add('UNKNOWN', 'rendered_offset', 'Could not determine SVG translation from a group rectangle')
         return
-    rects = []; label_rects=[]
+    def own_elements(element):
+        for child in element:
+            if child.get('data-cell-id') is None:
+                yield child
+                yield from own_elements(child)
+
+    def rendered_label(ident):
+        element = elements.get(ident)
+        images = [] if element is None else [
+            child for child in own_elements(element)
+            if child.tag.rsplit('}', 1)[-1] == 'image'
+            and child.get('{http://www.w3.org/1999/xlink}href', '').startswith('data:image/png;base64,')
+        ]
+        if len(images) != 1:
+            add('UNKNOWN', 'rendered_label', 'Could not identify exactly one rendered label raster', ident)
+            return None
+        image = images[0]
+        try:
+            data = image.get('{http://www.w3.org/1999/xlink}href').split(',', 1)[1]
+            bounds, pw, ph = label_alpha_bounds(base64.b64decode(data, validate=True))
+            if not bounds:
+                add('UNKNOWN', 'rendered_label', 'Label raster is empty', ident)
+                return None
+            x, y, w, h = (number(image.get(k)) for k in ('x', 'y', 'width', 'height'))
+            return (x+bounds[0]*w/pw, y+bounds[1]*h/ph,
+                    x+bounds[2]*w/pw, y+bounds[3]*h/ph)
+        except (ValueError, zlib.error, struct.error) as error:
+            add('UNKNOWN', 'rendered_label', f'Could not inspect label raster: {error}', ident)
+            return None
+
+    def intersects(a, b):
+        return min(a[2], b[2]) - max(a[0], b[0]) > .5 and min(a[3], b[3]) - max(a[1], b[1]) > .5
+
+    rects = []
+    label_rects = []
     group_borders = []
+    group_bounds = {}
+    group_headers = {}
+    vertex_bounds = {}
+    label_bounds = {}
     for ident, cell in cells.items():
         geom = cell.find('mxGeometry')
-        if cell.get('vertex') == '1' and geom is not None and is_service(style_map(cell.get('style', ''))):
-            x,y = pos(cell); x += offset[0]; y += offset[1]
-            rects.append((ident,x,y,x+number(geom.get('width')),y+number(geom.get('height'))))
-            if cell.get('value') and ident in elements:
-                label_images = [p for p in elements[ident].iter() if p.tag.rsplit('}',1)[-1] == 'image' and p.get('{http://www.w3.org/1999/xlink}href','').startswith('data:image/png;base64,')]
-                if len(label_images) == 1:
-                    image = label_images[0]
-                    try:
-                        raw = base64.b64decode(image.get('{http://www.w3.org/1999/xlink}href').split(',',1)[1], validate=True)
-                        bounds, pw, ph = label_alpha_bounds(raw)
-                        if bounds:
-                            ix,iy,iw,ih=(number(image.get(k)) for k in ('x','y','width','height'))
-                            label_rects.append((ident+':label', ix+bounds[0]*iw/pw, iy+bounds[1]*ih/ph, ix+bounds[2]*iw/pw, iy+bounds[3]*ih/ph))
-                        else: add('UNKNOWN','rendered_label', 'Label raster is empty',ident)
-                    except (ValueError, zlib.error, struct.error) as error:
-                        add('UNKNOWN','rendered_label',f'Could not inspect label raster: {error}',ident)
-                else:
-                    add('UNKNOWN','rendered_label','Could not identify exactly one rendered label raster',ident)
-        elif cell.get('vertex') == '1' and geom is not None and style_map(cell.get('style', '')).get('shape', '').startswith('mxgraph.aws4.group'):
-            x,y = pos(cell); x += offset[0]; y += offset[1]
-            group_style = style_map(cell.get('style', ''))
-            if group_style.get('shape') == 'mxgraph.aws4.group' and 'grIcon' in group_style:
+        if cell.get('vertex') != '1' or geom is None:
+            continue
+        style = style_map(cell.get('style', ''))
+        service = is_service(style)
+        group = style.get('shape', '').startswith('mxgraph.aws4.group')
+        if not (service or group):
+            continue
+        x, y = pos(cell)
+        x += offset[0]
+        y += offset[1]
+        right, bottom = x+number(geom.get('width')), y+number(geom.get('height'))
+        bounds = (x, y, right, bottom)
+        vertex_bounds[ident] = bounds
+        if service:
+            rects.append((ident, *bounds))
+        if group:
+            group_bounds[ident] = bounds
+            group_headers[ident] = []
+            if style.get('shape') == 'mxgraph.aws4.group' and 'grIcon' in style:
                 # draw.io's standard AWS group header icon occupies 25x25 units.
-                rects.append((ident + ':group-icon', x, y, x+25, y+25))
-            elif 'grIcon' in group_style:
+                icon = (x, y, x+25, y+25)
+                rects.append((ident + ':group-icon', *icon))
+                group_headers[ident].append(icon)
+            elif 'grIcon' in style:
                 add('UNKNOWN', 'rendered_group_icon', 'Group icon position is not supported', ident)
-            width, height = number(geom.get('width')), number(geom.get('height'))
-            group_borders.extend(((ident, (x,y), (x+width,y)), (ident, (x,y+height), (x+width,y+height)),
-                                  (ident, (x,y), (x,y+height)), (ident, (x+width,y), (x+width,y+height))))
+            group_borders.extend(((ident, (x, y), (right, y)), (ident, (x, bottom), (right, bottom)),
+                                  (ident, (x, y), (x, bottom)), (ident, (right, y), (right, bottom))))
+        if cell.get('value'):
+            label = rendered_label(ident)
+            if label is not None:
+                label_bounds[ident] = label
+                label_rects.append((ident + ':label', *label))
+                if group:
+                    group_headers[ident].append(label)
+
+    grid = number(graphs[0].get('gridSize'))
+    for ident, bounds in vertex_bounds.items():
+        label = label_bounds.get(ident)
+        parent_id = cells[ident].get('parent')
+        if parent_id in group_bounds:
+            if any(intersects(area, header) for area in (bounds, label) if area is not None
+                   for header in group_headers[parent_id]):
+                add('FAIL', 'rendered_group_header_overlap', f'Child overlaps the header of {parent_id}', ident)
+        if label is None:
+            continue
+        group_id = ident if ident in group_bounds else parent_id
+        if group_id in group_bounds:
+            left, top, right, bottom = group_bounds[group_id]
+            clearance = 0 if group_id == ident else max(grid, 0)
+            gaps = (label[0]-left, label[1]-top, right-label[2], bottom-label[3])
+            if min(gaps) < clearance - .5:
+                add('FAIL', 'rendered_label_padding',
+                    f'Label does not fit within group {group_id} with {clearance:g} units of clearance', ident)
+
     segments = []; arrow_segments = []
     for ident, edge in cells.items():
         if edge.get('edge') != '1': continue
@@ -595,6 +664,7 @@ def check_rendered_svg(path, graphs, report):
             add('UNKNOWN', 'rendered_edge', 'Could not identify exactly one rendered edge path', ident); continue
         tokens = re.findall(r'[A-Za-z]|[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?', paths[0].get('d'))
         i=0; current=None; valid=True
+        first_segment = len(segments)
         while i < len(tokens):
             cmd=tokens[i]; i += 1
             try:
@@ -624,7 +694,18 @@ def check_rendered_svg(path, graphs, report):
                     current=end
                 else: valid=False; break
             except (ValueError, IndexError): valid=False; break
-        if not valid: add('UNKNOWN', 'rendered_edge', 'Unsupported SVG path commands; manual review required', ident)
+        if not valid or len(segments) == first_segment:
+            add('UNKNOWN', 'rendered_edge', 'Unsupported or empty SVG path; manual review required', ident)
+        else:
+            path_segments = segments[first_segment:]
+            length = sum(abs(a[0]-b[0]) + abs(a[1]-b[1]) for _, a, b in path_segments)
+            start, end = path_segments[0][1], path_segments[-1][2]
+            direct = abs(start[0]-end[0]) + abs(start[1]-end[1])
+            # Manhattan distance ignores blockers. Flag substantial backtracking
+            # for review and leave justified detours to the visual check.
+            if grid > 0 and edge.get('source') != edge.get('target') and length > max(1.5 * direct, direct + 8 * grid):
+                add('WARN', 'rendered_edge_detour',
+                    f'Path measures {length:g} units versus {direct:g} directly; review ports and routing', ident)
         for arrow in (p for p in element.iter() if p.tag.endswith('path') and p.get('pointer-events') == 'all' and p.get('fill','').lower() not in ('none','') and p.get('d')):
             tokens = re.findall(r'[A-Za-z]|[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?', arrow.get('d'))
             try:
@@ -672,6 +753,8 @@ def check_rendered_svg(path, graphs, report):
                        or abs(a[1]-b[1])<eps and abs(c[1]-d[1])<eps and abs(a[1]-c[1])<eps and max(min(a[0],b[0]),min(c[0],d[0]))+eps < min(max(a[0],b[0]),max(c[0],d[0])))
             if overlap: border_overlaps.add((ident,group_id))
     for ident,a,b in arrow_segments:
+        for rect in rects:
+            if hits(a,b,rect): collisions.add((ident,rect[0]))
         for rect in label_rects:
             if hits(a,b,rect): label_collisions.add((ident,rect[0]))
     for ident, edge in cells.items():
@@ -687,7 +770,7 @@ def check_rendered_svg(path, graphs, report):
             add('FAIL', 'rendered_standoff', 'Arrowhead is not completely below the target label', ident)
         else:
             add('PASS', 'rendered_standoff', 'Arrowhead is below the target label', ident)
-    for edge,icon in sorted(collisions): add('FAIL','rendered_icon_overlap',f'Rendered line crosses icon {icon}',edge)
+    for edge,icon in sorted(collisions): add('FAIL','rendered_icon_overlap',f'Rendered line or arrowhead crosses icon {icon}',edge)
     for edge,label in sorted(label_collisions): add('FAIL','rendered_label_overlap',f'Rendered line or arrowhead crosses label {label}',edge)
     for first,second in sorted(overlaps): add('FAIL','rendered_edge_overlap',f'Rendered line overlaps edge {second}',first)
     for edge,group_id in sorted(border_overlaps): add('FAIL','rendered_group_border_overlap',f'Rendered line overlaps group boundary {group_id}',edge)
