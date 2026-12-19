@@ -30,13 +30,13 @@ function labelRect(element, ident, add) {
 const overlapsArea = (a, b) => Math.min(a[2], b[2]) - Math.max(a[0], b[0]) > .5
   && Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > .5;
 
-function crosses(a, b, rect) {
-  // Liang–Barsky intersection, with an inset so touching an icon port is allowed.
+function crosses(a, b, rect, inset = .5) {
+  // Liang–Barsky intersection. The icon inset allows contact at a port.
   const [left, top, right, bottom] = rect;
   const dx = b[0] - a[0], dy = b[1] - a[1];
   let low = 0, high = 1;
-  for (const [p, q] of [[-dx, a[0] - left - .5], [dx, right - .5 - a[0]],
-    [-dy, a[1] - top - .5], [dy, bottom - .5 - a[1]]]) {
+  for (const [p, q] of [[-dx, a[0] - left - inset], [dx, right - inset - a[0]],
+    [-dy, a[1] - top - inset], [dy, bottom - inset - a[1]]]) {
     if (Math.abs(p) < 1e-9) {
       if (q < 0) return false;
     } else {
@@ -179,7 +179,7 @@ function readPath(path, ident, segments, add) {
     return [];
   }
 }
-function readArrow(path, ident, arrows, add) {
+function readArrow(path, ident, add) {
   try {
     const tokens = pathTokens(path), points = [];
     for (let i = 0; i < tokens.length;) {
@@ -190,10 +190,15 @@ function readArrow(path, ident, arrows, add) {
       i += 2;
     }
     if (points.length < 3) throw new Error();
-    points.forEach((a, i) => arrows.push([ident, a, points[(i + 1) % points.length]]));
-  } catch { add('UNKNOWN', 'rendered_arrowhead', 'Could not inspect arrowhead outline', ident); }
+    if (distance(points[0], points.at(-1)) === 0) points.pop();
+    if (points.length < 3) throw new Error();
+    return { points, radius: number(attr(path, 'stroke-width'), 1) / 2 };
+  } catch {
+    add('UNKNOWN', 'rendered_arrowhead', 'Could not inspect arrowhead outline', ident);
+    return null;
+  }
 }
-function checkRoutes(index, elements, grid, add) {
+function checkRoutes(index, elements, grid, icons, labels, add) {
   const segments = [], arrows = [];
   for (const [ident, cell] of index) {
     if (!edge(cell)) continue;
@@ -204,7 +209,10 @@ function checkRoutes(index, elements, grid, add) {
       add('UNKNOWN', 'rendered_edge', 'Could not identify exactly one rendered edge path', ident);
       continue;
     }
+    const firstSegment = segments.length;
     const pieces = readPath(line[0], ident, segments, add);
+    const radius = number(attr(line[0], 'stroke-width'), 1) / 2;
+    for (let i = firstSegment; i < segments.length; i++) segments[i].push(radius);
     if (pieces.length && grid > 0 && attr(cell, 'source') !== attr(cell, 'target')) {
       const length = pieces.reduce((total, [a, b]) => total + distance(a, b), 0);
       const direct = distance(pieces[0][0], pieces.at(-1)[1]), extra = length - direct;
@@ -218,20 +226,74 @@ function checkRoutes(index, elements, grid, add) {
           side + ' has only ' + format(run) + ' straight units before a turn; at least 1 dot required', ident);
       }
     }
-    for (const arrow of paths.filter(p =>
-      attr(p, 'pointer-events') === 'all' && !['', 'none'].includes(attr(p, 'fill', '').toLowerCase()))) {
-      readArrow(arrow, ident, arrows, add);
+    const heads = paths.filter(p => attr(p, 'pointer-events') === 'all'
+      && ['fill', 'stroke'].some(key => !['', 'none'].includes(attr(p, key, '').toLowerCase())))
+      .map(path => readArrow(path, ident, add)).filter(Boolean);
+    for (const { points, radius } of heads) {
+      points.forEach((a, i) => arrows.push([ident, a, points[(i + 1) % points.length], radius]));
     }
+    if (pieces.length) checkArrowheads(cell, index, pieces, heads, icons, labels, add);
   }
   return { segments, arrows };
 }
 
+function checkArrowheads(cell, index, pieces, heads, icons, labels, add) {
+  const ident = id(cell), s = style(cell);
+  const source = pieces[0][0], target = pieces.at(-1)[1];
+  const endpoints = [];
+  if (s.startArrow && s.startArrow !== 'none') endpoints.push(['source', s.startArrow, source]);
+  if (s.endArrow !== 'none') endpoints.push(['target', s.endArrow ?? 'classic', target]);
+  for (const [side, marker, endpoint] of endpoints) {
+    const terminal = attr(cell, side);
+    const anchor = attr(index.get(terminal), 'awsLabelAnchorFor');
+    const icon = icons.get(anchor || terminal);
+    if (!icon) continue;
+    const other = side === 'source' ? target : source;
+    const candidates = endpoints.length === 1 ? heads : heads.filter(({ points }) =>
+      distance(points[0], endpoint) < distance(points[0], other));
+    if (candidates.length !== 1 || !['classic', 'classicThin', 'block', 'blockThin'].includes(marker)) {
+      add('UNKNOWN', 'rendered_arrow_direction', 'Could not identify a supported ' + side + ' arrowhead for ' + (anchor || terminal), ident);
+      if (anchor) add('UNKNOWN', 'rendered_standoff', 'Cannot verify arrowhead position below its target label', ident);
+      continue;
+    }
+
+    // draw.io starts classic and block markers at their tip. The remaining
+    // points are symmetric about the shaft, including the classic notch.
+    const { points: [tip, ...base], radius } = candidates[0];
+    const [x, y] = tip, [left, top, right, bottom] = icon;
+    const [dx, dy] = tip.map((value, axis) =>
+      value - base.reduce((sum, point) => sum + point[axis], 0) / base.length);
+    const horizontal = Math.abs(dy) <= .05 && Math.abs(dx) > .05 && top < y && y < bottom;
+    const vertical = Math.abs(dx) <= .05 && Math.abs(dy) > .05 && left < x && x < right;
+    const upward = vertical && dy < 0 && y >= bottom - .5;
+    const inward = upward || (vertical && dy > 0 && y <= top + .5)
+      || (horizontal && (dx > 0 ? x <= left + .5 : x >= right - .5));
+    if (!(anchor ? upward : inward)) add('FAIL', 'rendered_arrow_direction',
+      'Arrowhead must point perpendicularly toward icon ' + (anchor || terminal), ident);
+    if (anchor || (left < x && x < right && y >= bottom - .5)) {
+      const label = labels.get(anchor || terminal);
+      if (!label && (anchor || attr(index.get(terminal), 'value'))) add('UNKNOWN', 'rendered_standoff',
+        'Cannot verify arrowhead position below its target label', ident);
+      else if (label && Math.min(tip[1], ...base.map(point => point[1])) - radius < label[3] - .05) {
+        add('FAIL', 'rendered_standoff', 'Arrowhead is not completely below the target label', ident);
+      } else if (label) add('PASS', 'rendered_standoff', 'Arrowhead is below the target label', ident);
+    }
+  }
+}
+
 function checkCollisions(segments, arrows, icons, labels, borders, add) {
-  const overlaps = new Set(), iconHits = new Set(), labelHits = new Set(), borderHits = new Set();
+  const overlaps = new Set(), iconHits = new Set(), iconEdgeHits = new Set(), labelHits = new Set(), borderHits = new Set();
   const record = (set, a, b) => set.add(JSON.stringify([a, b]));
-  for (const [line, a, b] of [...segments, ...arrows]) {
+  const iconSides = [...icons].map(([icon, [l, t, r, b]]) => [icon,
+    [[[l, t], [r, t]], [[l, b], [r, b]], [[l, t], [l, b]], [[r, t], [r, b]]]]);
+  for (const [line, a, b, radius] of [...segments, ...arrows]) {
     for (const [icon, rect] of icons) if (crosses(a, b, rect)) record(iconHits, line, icon);
-    for (const [label, rect] of labels) if (crosses(a, b, rect)) record(labelHits, line, label + ':label');
+    for (const [icon, sides] of iconSides) {
+      if (sides.some(([c, d]) => collinearOverlap(a, b, c, d))) record(iconEdgeHits, line, icon);
+    }
+    for (const [label, rect] of labels) {
+      if (crosses(a, b, rect, -radius)) record(labelHits, line, label + ':label');
+    }
   }
   for (let i = 0; i < segments.length; i++) {
     const [line, a, b] = segments[i];
@@ -245,6 +307,7 @@ function checkCollisions(segments, arrows, icons, labels, borders, add) {
   }
   const findings = [
     [iconHits, 'rendered_icon_overlap', 'Rendered line or arrowhead crosses icon '],
+    [iconEdgeHits, 'rendered_icon_edge_overlap', 'Rendered line or arrowhead runs along the edge of icon '],
     [labelHits, 'rendered_label_overlap', 'Rendered line or arrowhead crosses label '],
     [overlaps, 'rendered_edge_overlap', 'Rendered line overlaps edge '],
     [borderHits, 'rendered_group_border_overlap', 'Rendered line overlaps group boundary '],
@@ -269,18 +332,7 @@ export function checkRenderedSvg(path, graphs, report) {
   if (!offset) return add('UNKNOWN', 'rendered_offset', 'Could not determine SVG translation from a group rectangle');
   const grid = number(attr(graphs[0], 'gridSize'));
   const { icons, labels, borders } = checkVertices(index, elements, offset, grid, add);
-  const { segments, arrows } = checkRoutes(index, elements, grid, add);
-  for (const [ident, cell] of index) {
-    if (!edge(cell)) continue;
-    const anchor = attr(index.get(attr(cell, 'target')), 'awsLabelAnchorFor');
-    if (!anchor) continue;
-    const label = labels.get(anchor), head = arrows.filter(([line]) => line === ident);
-    if (!label || !head.length) add('UNKNOWN', 'rendered_standoff',
-      'Cannot verify arrowhead position below its target label', ident);
-    else if (head.some(([, a, b]) => Math.min(a[1], b[1]) < label[3] - .05)) {
-      add('FAIL', 'rendered_standoff', 'Arrowhead is not completely below the target label', ident);
-    } else add('PASS', 'rendered_standoff', 'Arrowhead is below the target label', ident);
-  }
+  const { segments, arrows } = checkRoutes(index, elements, grid, icons, labels, add);
   checkCollisions(segments, arrows, icons, labels, borders, add);
   add('PASS', 'rendered_checked', 'Examined ' + segments.length + ' rendered path segments; unsupported paths remain UNKNOWN');
 }

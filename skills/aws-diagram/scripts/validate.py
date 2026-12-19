@@ -465,7 +465,7 @@ def check_graph(graph, report, page, library_hashes=None, max_whitespace=8):
         for kind, endpoint, prefix in (('source', src, 'exit'), ('target', dst, 'entry')):
             if endpoint is None:
                 continue
-            anchor_for = endpoint.get('awsLabelAnchorFor') if kind == 'target' else None
+            anchor_for = endpoint.get('awsLabelAnchorFor')
             if anchor_for:
                 logical = by_id.get(anchor_for)
                 geometry = endpoint.find('mxGeometry')
@@ -490,6 +490,11 @@ def check_graph(graph, report, page, library_hashes=None, max_whitespace=8):
                     side, offset = ('left' if x == 0 else 'right'), y
                 elif y in (0, 1) and 0 < x < 1:
                     side, offset = ('top' if y == 0 else 'bottom'), x
+                    marker_style = 'endArrow' if kind == 'target' else 'startArrow'
+                    default_marker = 'classic' if kind == 'target' else 'none'
+                    if y == 1 and edge_style.get(marker_style, default_marker) != 'none' and endpoint.get('value', '').strip():
+                        add('FAIL', 'label_standoff',
+                            'Bottom arrowhead requires a child anchor below the service label', edge.get('id'))
                 else:
                     add('FAIL', 'port_position', 'Use quarter, middle or three-quarter positions on an edge; corners are not allowed', edge.get('id'))
                     continue
@@ -532,12 +537,10 @@ def check_graph(graph, report, page, library_hashes=None, max_whitespace=8):
             if a == b or (a[0] != b[0] and a[1] != b[1]):
                 continue
             for ident, left, top, right, bottom in rectangles:
-                if ident in (edge.get('source'), edge.get('target')):
-                    continue
-                hits = (a[0] == b[0] and left < a[0] < right and max(min(a[1], b[1]), top) < min(max(a[1], b[1]), bottom)
-                        or a[1] == b[1] and top < a[1] < bottom and max(min(a[0], b[0]), left) < min(max(a[0], b[0]), right))
+                hits = (a[0] == b[0] and left <= a[0] <= right and max(min(a[1], b[1]), top) < min(max(a[1], b[1]), bottom)
+                        or a[1] == b[1] and top <= a[1] <= bottom and max(min(a[0], b[0]), left) < min(max(a[0], b[0]), right))
                 if hits:
-                    add('WARN', 'waypoint_icon_overlap', f'Waypoint segment crosses icon {ident}; confirm rendered route', edge.get('id'))
+                    add('WARN', 'waypoint_icon_overlap', f'Waypoint segment crosses or runs along icon {ident}; confirm rendered route', edge.get('id'))
             for other_id, c, d in explicit_segments:
                 if other_id == edge.get('id'):
                     continue
@@ -637,6 +640,68 @@ def terminal_straight(pieces):
     return None
 
 
+def collinear_overlap(a, b, c, d, tolerance=.05):
+    for axis in (0, 1):
+        other = 1 - axis
+        if (abs(a[axis]-b[axis]) < tolerance and abs(c[axis]-d[axis]) < tolerance
+                and abs(a[axis]-c[axis]) < tolerance
+                and max(min(a[other], b[other]), min(c[other], d[other])) + tolerance
+                < min(max(a[other], b[other]), max(c[other], d[other]))):
+            return True
+    return False
+
+
+def check_arrowheads(edge, cells, pieces, heads, icons, labels, add):
+    ident = edge.get('id')
+    style = style_map(edge.get('style', ''))
+    source, target = pieces[0][0], pieces[-1][1]
+    endpoints = []
+    if style.get('startArrow', 'none') != 'none':
+        endpoints.append(('source', style['startArrow'], source, target))
+    if style.get('endArrow', 'classic') != 'none':
+        endpoints.append(('target', style.get('endArrow', 'classic'), target, source))
+    for side, marker, endpoint, other in endpoints:
+        terminal = cells.get(edge.get(side))
+        if terminal is None:
+            continue
+        anchor = terminal.get('awsLabelAnchorFor')
+        service_id = anchor or terminal.get('id')
+        if service_id not in icons:
+            continue
+        candidates = heads if len(endpoints) == 1 else [
+            (points, radius) for points, radius in heads
+            if distance(points[0], endpoint) < distance(points[0], other)
+        ]
+        if len(candidates) != 1 or marker not in ('classic', 'classicThin', 'block', 'blockThin'):
+            add('UNKNOWN', 'rendered_arrow_direction',
+                f'Could not identify a supported {side} arrowhead for {service_id}', ident)
+            if anchor:
+                add('UNKNOWN', 'rendered_standoff', 'Cannot verify arrowhead position below its target label', ident)
+            continue
+
+        # draw.io starts classic and block markers at the tip. The remaining
+        # points are symmetric about the shaft, including the classic notch.
+        (tip, *base), radius = candidates[0]
+        x, y = tip
+        left, top, right, bottom = icons[service_id]
+        dx, dy = (tip[axis] - sum(point[axis] for point in base) / len(base) for axis in (0, 1))
+        horizontal = abs(dy) <= .05 and abs(dx) > .05 and top < y < bottom
+        vertical = abs(dx) <= .05 and abs(dy) > .05 and left < x < right
+        upward = vertical and dy < 0 and y >= bottom - .5
+        inward = (upward or (vertical and dy > 0 and y <= top + .5)
+                  or (horizontal and (x <= left + .5 if dx > 0 else x >= right - .5)))
+        if not (upward if anchor else inward):
+            add('FAIL', 'rendered_arrow_direction', f'Arrowhead must point perpendicularly toward icon {service_id}', ident)
+        if anchor or (left < x < right and y >= bottom - .5):
+            label = labels.get(service_id)
+            if label is None and (anchor or terminal.get('value')):
+                add('UNKNOWN', 'rendered_standoff', 'Cannot verify arrowhead position below its target label', ident)
+            elif label is not None and min(point[1] for point in (tip, *base)) - radius < label[3] - .05:
+                add('FAIL', 'rendered_standoff', 'Arrowhead is not completely below the target label', ident)
+            elif label is not None:
+                add('PASS', 'rendered_standoff', 'Arrowhead is below the target label', ident)
+
+
 def check_rendered_svg(path, graphs, report):
     def add(level, code, detail, cell=None):
         report.append(dict(status=level, code=code, page=1, cell=cell, detail=detail))
@@ -708,8 +773,7 @@ def check_rendered_svg(path, graphs, report):
     def intersects(a, b):
         return min(a[2], b[2]) - max(a[0], b[0]) > .5 and min(a[3], b[3]) - max(a[1], b[1]) > .5
 
-    rects = []
-    label_rects = []
+    rects = {}
     group_borders = []
     group_bounds = {}
     group_headers = {}
@@ -731,14 +795,14 @@ def check_rendered_svg(path, graphs, report):
         bounds = (x, y, right, bottom)
         vertex_bounds[ident] = bounds
         if service:
-            rects.append((ident, *bounds))
+            rects[ident] = bounds
         if group:
             group_bounds[ident] = bounds
             group_headers[ident] = []
             if style.get('shape') == 'mxgraph.aws4.group' and 'grIcon' in style:
                 # draw.io's standard AWS group header icon occupies 25x25 units.
                 icon = (x, y, x+25, y+25)
-                rects.append((ident + ':group-icon', *icon))
+                rects[ident + ':group-icon'] = icon
                 group_headers[ident].append(icon)
             elif 'grIcon' in style:
                 add('UNKNOWN', 'rendered_group_icon', 'Group icon position is not supported', ident)
@@ -748,7 +812,6 @@ def check_rendered_svg(path, graphs, report):
             label = rendered_label(ident)
             if label is not None:
                 label_bounds[ident] = label
-                label_rects.append((ident + ':label', *label))
                 if group:
                     group_headers[ident].append(label)
 
@@ -790,14 +853,17 @@ def check_rendered_svg(path, graphs, report):
                 add('FAIL', 'rendered_asg_label_padding',
                     f'Member label must stay at least 1 dot inside Auto Scaling group {group_id}', member)
 
-    segments = []; arrow_segments = []
+    segments = []
+    arrow_segments = []
     for ident, edge in cells.items():
         if edge.get('edge') != '1': continue
         element = elements.get(ident)
-        paths = [] if element is None else [p for p in element.iter() if p.tag.endswith('path') and p.get('pointer-events') == 'stroke' and p.get('d')]
-        if len(paths) != 1:
+        paths = [] if element is None else [p for p in own_elements(element) if p.tag.endswith('path') and p.get('d')]
+        lines = [p for p in paths if p.get('pointer-events') == 'stroke']
+        if len(lines) != 1:
             add('UNKNOWN', 'rendered_edge', 'Could not identify exactly one rendered edge path', ident); continue
-        tokens = re.findall(r'[A-Za-z]|[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?', paths[0].get('d'))
+        radius = number(lines[0].get('stroke-width'), 1) / 2
+        tokens = re.findall(r'[A-Za-z]|[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?', lines[0].get('d'))
         i=0; current=None; valid=True
         first_segment = len(segments)
         pieces = []
@@ -808,7 +874,7 @@ def check_rendered_svg(path, graphs, report):
                 if cmd in ('M','L'):
                     point=(float(tokens[i]),float(tokens[i+1])); i+=2
                     if cmd == 'L' and current is not None:
-                        segments.append((ident,current,point))
+                        segments.append((ident, current, point, radius))
                     current=point
                 elif cmd == 'Q':
                     control=(float(tokens[i]),float(tokens[i+1])); end=(float(tokens[i+2]),float(tokens[i+3])); i+=4
@@ -818,7 +884,7 @@ def check_rendered_svg(path, graphs, report):
                     prev=current
                     for step in range(1, 9):
                         t=step/8; point=((1-t)**2*current[0]+2*(1-t)*t*control[0]+t*t*end[0], (1-t)**2*current[1]+2*(1-t)*t*control[1]+t*t*end[1])
-                        segments.append((ident,prev,point)); prev=point
+                        segments.append((ident, prev, point, radius)); prev=point
                     current=end
                 elif cmd == 'C':
                     c1=(float(tokens[i]),float(tokens[i+1])); c2=(float(tokens[i+2]),float(tokens[i+3])); end=(float(tokens[i+4]),float(tokens[i+5])); i+=6
@@ -827,7 +893,7 @@ def check_rendered_svg(path, graphs, report):
                     for step in range(1, 13):
                         t=step/12; u=1-t
                         point=(u**3*current[0]+3*u*u*t*c1[0]+3*u*t*t*c2[0]+t**3*end[0], u**3*current[1]+3*u*u*t*c1[1]+3*u*t*t*c2[1]+t**3*end[1])
-                        segments.append((ident,prev,point)); prev=point
+                        segments.append((ident, prev, point, radius)); prev=point
                     current=end
                 else: valid=False; break
                 if start is not None:
@@ -848,7 +914,11 @@ def check_rendered_svg(path, graphs, report):
                     if straight is not None and straight < grid - .05:
                         add('FAIL', 'rendered_terminal_bend',
                             f'{side} has only {straight:g} straight units before a turn; at least 1 dot required', ident)
-        for arrow in (p for p in element.iter() if p.tag.endswith('path') and p.get('pointer-events') == 'all' and p.get('fill','').lower() not in ('none','') and p.get('d')):
+        heads = []
+        for arrow in paths:
+            if arrow.get('pointer-events') != 'all' or not any(
+                    arrow.get(key, '').lower() not in ('none', '') for key in ('fill', 'stroke')):
+                continue
             tokens = re.findall(r'[A-Za-z]|[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?', arrow.get('d'))
             try:
                 pts=[]; j=0
@@ -858,15 +928,23 @@ def check_rendered_svg(path, graphs, report):
                         pts.append((float(tokens[j]),float(tokens[j+1]))); j+=2
                     elif command == 'Z': break
                     else: raise ValueError('Unsupported arrowhead path')
-                if len(pts) >= 3:
-                    for a,b in zip(pts,pts[1:]+pts[:1]): arrow_segments.append((ident,a,b))
-                else: raise ValueError('Invalid arrowhead path')
-            except (ValueError,IndexError):
-                add('UNKNOWN','rendered_arrowhead','Could not inspect arrowhead outline',ident)
-    def hits(a,b,rect):
-        _,l,t,r,bot=rect
-        # Liang-Barsky intersection with a slightly inset icon rectangle.
-        l+=0.5; t+=0.5; r-=0.5; bot-=0.5
+                if pts and pts[0] == pts[-1]:
+                    pts.pop()
+                if len(pts) < 3:
+                    raise ValueError('Invalid arrowhead path')
+                head_radius = number(arrow.get('stroke-width'), 1) / 2
+                heads.append((pts, head_radius))
+                for a, b in zip(pts, pts[1:] + pts[:1]):
+                    arrow_segments.append((ident, a, b, head_radius))
+            except (ValueError, IndexError):
+                add('UNKNOWN', 'rendered_arrowhead', 'Could not inspect arrowhead outline', ident)
+        if valid and pieces:
+            check_arrowheads(edge, cells, pieces, heads, rects, label_bounds, add)
+
+    def hits(a, b, rect, inset=.5):
+        left, top, right, bottom = rect
+        # Liang–Barsky intersection. The icon inset allows contact at a port.
+        l, t, r, bot = left + inset, top + inset, right - inset, bottom - inset
         dx=b[0]-a[0]; dy=b[1]-a[1]; low=0.; high=1.
         for p,q in ((-dx,a[0]-l),(dx,r-a[0]),(-dy,a[1]-t),(dy,bot-a[1])):
             if abs(p)<1e-9:
@@ -879,45 +957,34 @@ def check_rendered_svg(path, graphs, report):
         return True
     for ident, label in label_bounds.items():
         for group_id, a, b in group_borders:
-            if group_id != ident and hits(a, b, (ident, *label)):
+            if group_id != ident and hits(a, b, label):
                 add('FAIL', 'rendered_border_label_overlap', f'Group boundary {group_id} crosses the label', ident)
 
-    collisions=set(); label_collisions=set(); overlaps=set(); border_overlaps=set()
-    for idx,(ident,a,b) in enumerate(segments):
-        for rect in rects:
-            if hits(a,b,rect): collisions.add((ident,rect[0]))
-        for rect in label_rects:
-            if hits(a,b,rect): label_collisions.add((ident,rect[0]))
-        for other,c,d in segments[:idx]:
-            if other == ident: continue
-            eps=.05
-            overlap = (abs(a[0]-b[0])<eps and abs(c[0]-d[0])<eps and abs(a[0]-c[0])<eps and max(min(a[1],b[1]),min(c[1],d[1]))+eps < min(max(a[1],b[1]),max(c[1],d[1]))
-                       or abs(a[1]-b[1])<eps and abs(c[1]-d[1])<eps and abs(a[1]-c[1])<eps and max(min(a[0],b[0]),min(c[0],d[0]))+eps < min(max(a[0],b[0]),max(c[0],d[0])))
-            if overlap: overlaps.add(tuple(sorted((ident,other))))
-        for group_id,c,d in group_borders:
-            eps=.05
-            overlap = (abs(a[0]-b[0])<eps and abs(c[0]-d[0])<eps and abs(a[0]-c[0])<eps and max(min(a[1],b[1]),min(c[1],d[1]))+eps < min(max(a[1],b[1]),max(c[1],d[1]))
-                       or abs(a[1]-b[1])<eps and abs(c[1]-d[1])<eps and abs(a[1]-c[1])<eps and max(min(a[0],b[0]),min(c[0],d[0]))+eps < min(max(a[0],b[0]),max(c[0],d[0])))
-            if overlap: border_overlaps.add((ident,group_id))
-    for ident,a,b in arrow_segments:
-        for rect in rects:
-            if hits(a,b,rect): collisions.add((ident,rect[0]))
-        for rect in label_rects:
-            if hits(a,b,rect): label_collisions.add((ident,rect[0]))
-    for ident, edge in cells.items():
-        if edge.get('edge') != '1': continue
-        target = cells.get(edge.get('target'))
-        anchor_for = target.get('awsLabelAnchorFor') if target is not None else None
-        if not anchor_for: continue
-        labels_for_target = [rect for rect in label_rects if rect[0] == anchor_for + ':label']
-        heads = [(a,b) for edge_id,a,b in arrow_segments if edge_id == ident]
-        if len(labels_for_target) != 1 or not heads:
-            add('UNKNOWN', 'rendered_standoff', 'Cannot verify arrowhead position below its target label', ident)
-        elif min(min(a[1],b[1]) for a,b in heads) < labels_for_target[0][4] - 0.05:
-            add('FAIL', 'rendered_standoff', 'Arrowhead is not completely below the target label', ident)
-        else:
-            add('PASS', 'rendered_standoff', 'Arrowhead is below the target label', ident)
+    collisions, icon_edge_hits, label_collisions = set(), set(), set()
+    overlaps, border_overlaps = set(), set()
+    icon_sides = {
+        ident: (((l, t), (r, t)), ((l, b), (r, b)), ((l, t), (l, b)), ((r, t), (r, b)))
+        for ident, (l, t, r, b) in rects.items()
+    }
+    for ident, a, b, radius in segments + arrow_segments:
+        for icon, rect in rects.items():
+            if hits(a, b, rect):
+                collisions.add((ident, icon))
+            if any(collinear_overlap(a, b, c, d) for c, d in icon_sides[icon]):
+                icon_edge_hits.add((ident, icon))
+        for label, rect in label_bounds.items():
+            if hits(a, b, rect, -radius):
+                label_collisions.add((ident, label + ':label'))
+    for idx, (ident, a, b, _) in enumerate(segments):
+        for other, c, d, _ in segments[:idx]:
+            if other != ident and collinear_overlap(a, b, c, d):
+                overlaps.add(tuple(sorted((ident, other))))
+        for group_id, c, d in group_borders:
+            if collinear_overlap(a, b, c, d):
+                border_overlaps.add((ident, group_id))
     for edge,icon in sorted(collisions): add('FAIL','rendered_icon_overlap',f'Rendered line or arrowhead crosses icon {icon}',edge)
+    for edge, icon in sorted(icon_edge_hits):
+        add('FAIL', 'rendered_icon_edge_overlap', f'Rendered line or arrowhead runs along the edge of icon {icon}', edge)
     for edge,label in sorted(label_collisions): add('FAIL','rendered_label_overlap',f'Rendered line or arrowhead crosses label {label}',edge)
     for first,second in sorted(overlaps): add('FAIL','rendered_edge_overlap',f'Rendered line overlaps edge {second}',first)
     for edge,group_id in sorted(border_overlaps): add('FAIL','rendered_group_border_overlap',f'Rendered line overlaps group boundary {group_id}',edge)

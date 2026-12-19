@@ -248,7 +248,7 @@ function checkConnections(index, rectangles, add) {
     const source = index.get(attr(cell, 'source')), target = index.get(attr(cell, 'target'));
     for (const [endpoint, prefix] of [[source, 'exit'], [target, 'entry']]) {
       if (!endpoint) continue;
-      const anchorFor = prefix === 'entry' && attr(endpoint, 'awsLabelAnchorFor');
+      const anchorFor = attr(endpoint, 'awsLabelAnchorFor');
       if (anchorFor) {
         const logical = index.get(anchorFor), geom = geometry(endpoint);
         if (!logical || !geom || !isService(style(logical))) {
@@ -269,7 +269,12 @@ function checkConnections(index, rectangles, add) {
         const x = number(s[prefix + 'X'], NaN), y = number(s[prefix + 'Y'], NaN);
         if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error();
         if ([0, 1].includes(x) && y > 0 && y < 1) usePort(id(endpoint), x ? 'right' : 'left', y);
-        else if ([0, 1].includes(y) && x > 0 && x < 1) usePort(id(endpoint), y ? 'bottom' : 'top', x);
+        else if ([0, 1].includes(y) && x > 0 && x < 1) {
+          usePort(id(endpoint), y ? 'bottom' : 'top', x);
+          const hasArrow = prefix === 'entry' ? s.endArrow !== 'none' : s.startArrow && s.startArrow !== 'none';
+          if (y === 1 && hasArrow && attr(endpoint, 'value', '').trim()) add('FAIL', 'label_standoff',
+            'Bottom arrowhead requires a child anchor below the service label', ident);
+        }
         else add('FAIL', 'port_position', 'Use quarter, middle or three-quarter positions on an edge; corners are not allowed', ident);
       } catch {
         add('UNKNOWN', 'port_position', 'Explicit connection coordinates are required to check side positions', ident);
@@ -302,10 +307,10 @@ function checkConnections(index, rectangles, add) {
       const a = coords[i - 1], b = coords[i];
       if (!distance(a, b) || (a[0] !== b[0] && a[1] !== b[1])) continue;
       for (const [icon, [left, top, right, bottom]] of rectangles) {
-        if (!isService(style(index.get(icon))) || icon === id(source) || icon === id(target)) continue;
-        const hit = (a[0] === b[0] && left < a[0] && a[0] < right && Math.max(Math.min(a[1], b[1]), top) < Math.min(Math.max(a[1], b[1]), bottom))
-          || (a[1] === b[1] && top < a[1] && a[1] < bottom && Math.max(Math.min(a[0], b[0]), left) < Math.min(Math.max(a[0], b[0]), right));
-        if (hit) add('WARN', 'waypoint_icon_overlap', 'Waypoint segment crosses icon ' + icon + '; confirm rendered route', ident);
+        if (!isService(style(index.get(icon)))) continue;
+        const hit = (a[0] === b[0] && left <= a[0] && a[0] <= right && Math.max(Math.min(a[1], b[1]), top) < Math.min(Math.max(a[1], b[1]), bottom))
+          || (a[1] === b[1] && top <= a[1] && a[1] <= bottom && Math.max(Math.min(a[0], b[0]), left) < Math.min(Math.max(a[0], b[0]), right));
+        if (hit) add('WARN', 'waypoint_icon_overlap', 'Waypoint segment crosses or runs along icon ' + icon + '; confirm rendered route', ident);
       }
       for (const [other, c, d] of explicitSegments) {
         if (ident !== other && collinearOverlap(a, b, c, d, 0)) add('WARN', 'waypoint_shared_segment',

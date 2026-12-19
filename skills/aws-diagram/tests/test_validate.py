@@ -415,14 +415,71 @@ class ValidationTests(unittest.TestCase):
         ET.SubElement(service,'image',{'x':'40','y':'120','width':'40','height':'40','{http://www.w3.org/1999/xlink}href':'data:image/png;base64,'+base64.b64encode(raster).decode()})
         edge=ET.SubElement(svg,'g',{'data-cell-id':'edge'})
         ET.SubElement(edge,'path',{'d':'M 62 170 L 62 152','pointer-events':'stroke'})
-        head=ET.SubElement(edge,'path',{'d':'M 58 151 L 66 151 L 62 147 Z','pointer-events':'all','fill':'#000000'})
+        head=ET.SubElement(edge,'path',{'d':'M 62 147 L 58 151 L 66 151 Z','pointer-events':'all','fill':'#000000'})
+        # The glyph ends at y=144. A head below it can still point the wrong way.
+        cases = (
+            ('M 62 147 L 58 151 L 66 151 Z', 'PASS', False),
+            ('M 62 155 L 58 151 L 66 151 Z', 'PASS', True),
+            ('M 62 144.2 L 58 150 L 66 150 Z', 'FAIL', False),
+        )
         with tempfile.TemporaryDirectory() as directory:
-            file=Path(directory)/'rendered.svg'; ET.ElementTree(svg).write(file,encoding='utf-8')
-            report=[]; validator.check_rendered_svg(file,[graph],report)
-            self.assertTrue(any(r['code']=='rendered_standoff' and r['status']=='PASS' for r in report))
-            head.set('d','M 58 139 L 66 139 L 62 135 Z'); ET.ElementTree(svg).write(file,encoding='utf-8')
-            report=[]; validator.check_rendered_svg(file,[graph],report)
-            self.assertTrue(any(r['code']=='rendered_standoff' and r['status']=='FAIL' for r in report))
+            file = Path(directory) / 'rendered.svg'
+            for outline, position, wrong_direction in cases:
+                with self.subTest(outline=outline):
+                    head.set('d', outline)
+                    ET.ElementTree(svg).write(file, encoding='utf-8')
+                    report = []
+                    validator.check_rendered_svg(file, [graph], report)
+                    self.assertIn(position, {r['status'] for r in report if r['code'] == 'rendered_standoff'})
+                    failures = {r['code'] for r in report if r['status'] == 'FAIL'}
+                    self.assertEqual('rendered_arrow_direction' in failures, wrong_direction)
+
+    def test_rendered_icon_edges_and_arrow_direction(self):
+        xml = XML.replace('</root>',
+            '<mxCell id="group" parent="1" vertex="1" style="shape=mxgraph.aws4.group;">'
+            '<mxGeometry width="400" height="200"/></mxCell>'
+            '<mxCell id="edge" parent="1" edge="1" source="service" target="service" '
+            'style="startArrow=block;endArrow=block;">'
+            '<mxGeometry relative="1"/></mxCell></root>')
+        graph = validator.diagrams(xml)[0]
+        svg = ET.Element('svg', content=xml)
+        group = ET.SubElement(svg, 'g', {'data-cell-id': 'group'})
+        ET.SubElement(group, 'path', d='M 0 0 L 400 0')
+        connector = ET.SubElement(svg, 'g', {'data-cell-id': 'edge'})
+        line = ET.SubElement(connector, 'path', {'pointer-events': 'stroke',
+                             'd': 'M 33 100 L 20 100 L 20 60 L 60 60 L 60 73'})
+        start = ET.SubElement(connector, 'path', {'pointer-events': 'all', 'fill': 'none', 'stroke': '#000',
+                              'd': 'M 40 100 L 33 96 L 33 104 Z'})
+        ET.SubElement(connector, 'path', {'pointer-events': 'all', 'fill': '#000',
+                      'd': 'M 60 80 L 56 73 L 64 73 Z'})
+        with tempfile.TemporaryDirectory() as directory:
+            file = Path(directory) / 'rendered.svg'
+            def failures():
+                ET.ElementTree(svg).write(file, encoding='utf-8')
+                report = []
+                validator.check_rendered_svg(file, [graph], report)
+                return {r['code'] for r in report if r['status'] == 'FAIL'}
+            self.assertEqual(failures(), set())
+            start.set('d', 'M 32 100 L 39 96 L 39 104 Z')
+            self.assertEqual(failures(), {'rendered_arrow_direction'})
+            connector.remove(start)
+            line.set('d', 'M 40 110 L 40 80 L 60 80 L 60 73')
+            self.assertEqual(failures(), {'rendered_icon_edge_overlap'})
+            line.set('d', 'M 20 100 L 90 100 L 90 60 L 60 60 L 60 73')
+            self.assertEqual(failures(), {'rendered_icon_overlap'})
+
+    def test_xml_requires_standoff_for_labeled_bottom_arrow(self):
+        xml = XML.replace('</root>',
+            '<mxCell id="edge" parent="1" edge="1" source="service" target="service" '
+            'style="exitX=0;exitY=0.5;entryX=0.5;entryY=1;endArrow=block;">'
+            '<mxGeometry relative="1"/></mxCell></root>')
+        for marker, expected in (('block', True), ('none', False)):
+            with self.subTest(marker=marker):
+                graph = validator.diagrams(xml.replace('endArrow=block', 'endArrow=' + marker))[0]
+                report = []
+                validator.check_graph(graph, report, 1)
+                self.assertEqual(any(r['code'] == 'label_standoff' and r['status'] == 'FAIL'
+                                     for r in report), expected)
 
     def test_standoff_works_for_different_services_and_counts_bottom_ports(self):
         for shape,label in (('s3','S3'),('ec2','インスタンス'),('cloudfront','CloudFront')):
