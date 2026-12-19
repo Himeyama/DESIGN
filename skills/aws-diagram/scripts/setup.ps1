@@ -185,11 +185,9 @@ try {
     if ($DrawioPath -and -not (Test-Path -LiteralPath $DrawioPath -PathType Leaf)) { throw "draw.io not found: $DrawioPath" }
     Write-Host "draw.io: $(if ($drawio) { $drawio } else { 'missing' })"
     if ($Install -and -not $drawio) {
-        if ($IsWindows -and (Get-Command winget -ErrorAction SilentlyContinue)) {
-            Invoke-Native 'winget' @('install','--id','JGraph.Draw','--exact','--source','winget','--accept-package-agreements','--accept-source-agreements','--disable-interactivity')
-        } elseif ($IsMacOS -and (Get-Command brew -ErrorAction SilentlyContinue)) {
-            Invoke-Native 'brew' @('install','--cask','drawio')
-        } else { throw 'Install draw.io Desktop manually: https://github.com/jgraph/drawio-desktop/releases' }
+        $installer = Join-Path $PSScriptRoot 'install-drawio.ps1'
+        & $installer
+        if ($LASTEXITCODE -ne 0) { throw "install-drawio.ps1 failed (exit $LASTEXITCODE). Install draw.io Desktop manually: https://github.com/jgraph/drawio-desktop/releases" }
         $drawio = Find-Drawio
         if (-not $drawio) { throw 'draw.io was installed but not found; specify -DrawioPath.' }
     }

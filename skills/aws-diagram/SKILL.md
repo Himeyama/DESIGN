@@ -5,6 +5,22 @@ description: AWS の構成図を公式アイコンと draw.io で作成・編集
 
 # AWS 構成図
 
+## 実行経路チェックリスト
+
+作業開始前に、このスキルのディレクトリを基準に利用可能なツールを確認する。
+
+1. **PowerShell 7 (`pwsh`)** — `./scripts/*.ps1` は `#Requires -Version 7.0` のため、Windows PowerShell 5.1 (`powershell.exe`) では実行できない。`pwsh` が無い環境では、`validate.ps1` の代わりに Node.js で `node ./scripts/validate.mjs` を直接実行する（`setup.ps1` と `install-drawio.ps1` には `pwsh` 7 以上が必要）。
+2. **検証ランタイム** — `validate.ps1` の既定（`-Runtime auto`）は **`uv` (0.8.0+) → `python` (3.9+) → `node` (20+)** の順に探す。
+   - **Python (`uv` / `python`) が無い場合**: 先に `npm ci --prefix ./scripts` を実行して `saxes` を導入する。これを省略すると `ERR_MODULE_NOT_FOUND: saxes` で失敗する。導入後は `validate.ps1 -Runtime node` または `node ./scripts/validate.mjs` を実行する。
+3. **draw.io Desktop** — 未導入の場合は `pwsh -NoProfile -File ./scripts/install-drawio.ps1` で機械的に導入できる。ネットワークや権限の制約で導入できない場合は、後述の「draw.io 不在時の報告テンプレート」を使って XML 暫定納品として報告する。
+4. **一時ファイル** — `inspect.mjs` のような確認用スクリプトや一時コピーはリポジトリ外（Windows: `$env:TEMP`、macOS/Linux: `${TMPDIR:-/tmp}`）に作成し、作業後に削除する。
+
+```powershell
+# Python が無く Node.js 20+ のみある場合の最短手順
+npm ci --prefix ./scripts
+pwsh -NoProfile -File ./scripts/validate.ps1 ./architecture.drawio -Source ./architecture.drawio -Runtime node
+```
+
 ## 環境の準備
 
 PowerShell 7 以上で、このスキルのディレクトリを基準に次を実行する。既定では診断のみを行い、draw.io が見つかればサンプルを PNG に書き出して埋め込みデータ内の図形 ID と接続を照合する。
@@ -14,7 +30,25 @@ pwsh -NoProfile -File ./scripts/setup.ps1
 pwsh -NoProfile -File ./scripts/setup.ps1 -Install -DownloadIcons -CheckOnline
 ```
 
-- `-Install` は不足する draw.io Desktop を Windows では winget、macOS では Homebrew で導入する。Linux やパッケージマネージャーがない場合は表示される公式リリースページから手動導入する。
+### draw.io Desktop の導入（install-drawio.ps1）
+
+`setup.ps1 -Install` は内部で [scripts/install-drawio.ps1](scripts/install-drawio.ps1) を呼び出す。単体でも実行でき、Windows の `winget` や macOS の Homebrew が無い環境、および Linux では GitHub Releases（`jgraph/drawio-desktop`）から公式アセットを直接取得して SHA-256 照合のうえ導入する。
+
+```powershell
+pwsh -NoProfile -File ./scripts/install-drawio.ps1
+pwsh -NoProfile -File ./scripts/install-drawio.ps1 -Portable -InstallDir "$env:LOCALAPPDATA\Programs\draw.io" -Json
+```
+
+- `-Version <ver>` — 導入するリリースバージョンを指定（省略時は最新安定版）
+- `-Portable` — Windows でインストーラーを使わず ZIP / ポータブル版をユーザー領域に展開する（管理者権限や `winget` がない環境に有効）
+- `-PreferDirect` — `winget` / Homebrew をスキップし GitHub Releases から直接取得する
+- `-InstallDir <path>` — 配置先ディレクトリを指定（既定: Windows ポータブル版は `$env:LOCALAPPDATA\Programs\draw.io`、macOS は `/Applications`、Linux は `~/.local/bin`）。指定時はそのディレクトリ内のみ既存チェックを行う
+- `-DrawioPath <path>` — 既存インストール先を明示して検出する
+- `-Json` — 結果（`status` / `method` / `version` / `path` / `sourceUrl` / `sha256`）を JSON で返す
+
+**自動導入もできない場合の手動手順**: [draw.io Desktop 公式リリース](https://github.com/jgraph/drawio-desktop/releases) から OS・アーキテクチャに合うアセット（Windows: `*-windows-installer.exe` または `*-windows.zip`、macOS: `*.dmg`、Linux: `*.AppImage`）を取得して配置し、`setup.ps1 -DrawioPath <実行ファイルパス>` で認識と書き出しを確認する。
+
+- `-Install` は `install-drawio.ps1` を呼び出して不足する draw.io Desktop を導入する。
 - `-DownloadIcons` は AWS 公式ページに掲載された公式配布先からアイコン ZIP を取得し、既定の `~/.cache/aws-diagram` に保存する。取得元 URL と SHA-256 を `icons-manifest.json` に記録し、SVG を埋め込んだ draw.io カスタムライブラリを生成・登録する。`-CacheDir PATH` で保存先を変更できる。取得済み ZIP を使って再登録するには `-RegisterIcons` を指定する。公式素材の利用条件は配布元で確認する。
 - 自動登録は Windows の draw.io Desktop 32.8.8 以降に対応し、ユーザー環境変数 `DRAWIO_CONFIG_FILE` と生成した `drawio-config.json` を使用する。既存の同名設定を上書きせず、draw.io が起動中の場合も停止して案内する。登録後は既存のランチャーを再起動するか、必要に応じてサインアウト・サインインする。組織ポリシーや既存のエディター設定が優先される場合がある。ライブラリと設定ファイルは移動・削除しない。macOS / Linux の自動登録は未対応。
 - `-CheckOnline` は draw.io のオンライン図形検索インデックスを確認する。図形の具体的なスタイルは drawio スキルの検索手段またはローカルのライブラリで個別に確認する。既存の Python サンプルを使用する場合の Python と NetworkX は、このセットアップの対象外。
@@ -39,7 +73,19 @@ pwsh -NoProfile -File ./scripts/validate.ps1 ./architecture.drawio.png -Source .
 {"nodes":[{"id":"ec2a","label":"インスタンス","parent":"subnet-a"}],"edges":[{"id":"alb-ec2","source":"alb","target":"ec2a"}]}
 ```
 
-各項目は `id` が必須で、ノードの `label`・`parent`、エッジの `source`・`target` は省略可能。ID は全ページで一意に指定する。PNG の整合性、XML と ID、グリッド、認識したサービス図形の座標・寸法・ラベル・接続点、親矩形、接続先、線の設定を検査する。`FAIL` は不合格、`WARN` と `UNKNOWN` は要確認、`PASS` はその検査項目の成功を示す。終了コードは 0（検査可能な項目に不合格なし）、1（不合格あり）、2（入力・実行エラー）。終了コード 0 でも全要件への適合を意味しない。
+各項目は `id` が必須で、ID は全ページで一意に指定する。`requirements.json` の許容フィールドは次のとおり（`awsGroupMembers` など未定義のフィールドを含めると `Invalid nodes requirement` 等のエラーになる）。
+
+| キー | 必須フィールド | 任意のフィールド |
+| --- | --- | --- |
+| `nodes` | `id` | `label`（`value` と照合）、`parent` |
+| `edges` | `id` | `source`、`target` |
+
+PNG の整合性、XML と ID、グリッド、認識したサービス図形の座標・寸法・ラベル・接続点、親矩形、接続先、線の設定を検査する。`FAIL` は不合格、`WARN` と `UNKNOWN` は要確認、`PASS` はその検査項目の成功を示す。終了コードは 0（検査可能な項目に不合格なし）、1（不合格あり）、2（入力・実行エラー）。終了コード 0 でも全要件への適合を意味しない。
+
+よく出る `UNKNOWN` / `WARN` の扱い:
+
+- `-LibraryDir` を指定しない場合、組み込み図形や未照合のアイコンはすべて `icon_origin` が `UNKNOWN` になる（16 サービスなら 16 件）。公式ライブラリとのバイト一致確認を行わない構成では既知の `UNKNOWN` として扱い、代わりに `mxgraph.aws4` スタイルの妥当性を目視・XML で確認する。
+- [multi-az-web.drawio](examples/multi-az-web.drawio) には、`s3` ↔ `cloudwatch` 間が 18 gdot の `service_whitespace` `WARN` が基準図由来で含まれる。VPC 幅に由来する意図された配置のため、基準図をそのまま使う場合は許容してよい。
 
 `-RenderedSvg` は同一図の XML 埋め込み SVG を検証し、描画された線とサービス・標準グループアイコンの交差、線同士、および線とグループ境界の同一直線上の重なりを検出する。SVG のラベル画像を利用できる場合は、その不透明領域からサービス名とグループ見出しの矩形を求める。線・矢じりとの重なり、ラベルと境界の余白、見出しと子図形の重なり、透明な子接続点の矢じりがサービス名の下にあるかを検査する。ラベル画像を解釈できない場合は未確認とする。境界を横切る接続や直交する交差は重複と区別し、曲線は標本点を使って近似する。未対応のパス、複数ページ、図との不一致は未確認またはエラーとする。グループの点線、位置・寸法と境界間隔の gdot 単位、Route 53 から CloudFront への直接接続、WAF を通信の中継先にする接続も検査する。検査後に修正し、SVG・PNG を再書き出しして再検査する。
 
@@ -53,16 +99,29 @@ XML では、AWS グループと直下のサービスアイコンの間に四辺
 uv run --no-project python ./scripts/standoff.py ./architecture.drawio ./architecture-edited.drawio --edge EDGE_ID --service SERVICE_ID --offset-y 19 --fraction 0.5 --waypoint 540,780
 ```
 
-uv が利用できない場合は Python 3.9 以上の `python` で同じスクリプトを実行する。入力は単一ページの非圧縮 XML とし、出力は別ファイルにする。`--offset-y` はアイコン下端から透明接続点上端までの図面単位であり、19 は例にすぎない。ラベルの描画位置を確認して決める。`--fraction` は辺の 1/4・1/2・3/4 を指定し、同じ辺の矢印の本数に応じた接続位置の規則に従う。途中点はエッジの親からの相対座標で `--waypoint X,Y` を必要な回数指定する。編集後は SVG を書き出して検証し、矢じりとラベルの間隔、線の重なり、実際の経路を確認する。不要な遠回りを避け、アイコンに入る直前の角丸と矢じりの間にも十分な直線区間を確保する。
+uv が利用できない場合は Python 3.9 以上の `python` で同じスクリプトを実行する。Node.js 版の `standoff.py` は未提供のため、**Python が無い環境では下側接続点の自動追加はできない**（基準図の `dns-anchor` / `waf-anchor` / `metrics-anchor` / `secret-anchor` を流用するか、XML を手動編集して後で描画結果を確認する）。入力は単一ページの非圧縮 XML とし、出力は別ファイルにする。`--offset-y` はアイコン下端から透明接続点上端までの図面単位であり、19 は例にすぎない。ラベルの描画位置を確認して決める。`--fraction` は辺の 1/4・1/2・3/4 を指定し、同じ辺の矢印の本数に応じた接続位置の規則に従う。途中点はエッジの親からの相対座標で `--waypoint X,Y` を必要な回数指定する。編集後は SVG を書き出して検証し、矢じりとラベルの間隔、線の重なり、実際の経路を確認する。不要な遠回りを避け、アイコンに入る直前の角丸と矢じりの間にも十分な直線区間を確保する。
 
 ### Node.js モジュール
 
-機械検証の CLI は Node.js 20 以上にも対応しており、`validate.ps1 -Runtime node` または `node ./scripts/validate.mjs` で実行できる（`standoff.py` に相当する Node.js CLI は未提供のため、透過接続点の追加には引き続き `standoff.py` を使用する）。Node.js と依存パッケージ（`saxes`）は `setup.ps1` の対象外のため、利用時は次を実行して依存を導入する。
+機械検証の CLI は Node.js 20 以上にも対応しており、`validate.ps1 -Runtime node` または `node ./scripts/validate.mjs` で実行できる。Node.js と依存パッケージ（`saxes`）は `setup.ps1` の対象外のため、初回は必ず `npm ci --prefix ./scripts` を実行する。
 
 ```powershell
 npm ci --prefix ./scripts
 pwsh -NoProfile -File ./scripts/validate.ps1 ./architecture.drawio.png -Source ./architecture.drawio -Runtime node
+node ./scripts/validate.mjs --help
+node ./scripts/validate.mjs ./architecture.drawio --source ./architecture.drawio --requirements ./requirements.json --json
 ```
+
+`validate.ps1` は PowerShell 形式、`validate.mjs` は GNU 形式のオプションを受け取る（混在させるとエラーになる）。
+
+| `validate.ps1` | `validate.mjs` |
+| --- | --- |
+| `-Source FILE` | `--source FILE` |
+| `-Requirements FILE` | `--requirements FILE` |
+| `-LibraryDir DIR` | `--library-dir DIR` |
+| `-RenderedSvg FILE` | `--rendered-svg FILE` |
+| `-MaxWhitespace N` | `--max-whitespace N` |
+| `-Json` | `--json` |
 
 - [scripts/validate.mjs](scripts/validate.mjs) — `validate.py` と同等のオプション・出力形式・終了コードを持つ CLI エントリポイント
 - [scripts/diagram-io.mjs](scripts/diagram-io.mjs) — PNG/XML の読み書き、`canonical` 比較、`labelAlphaBounds` によるラベル PNG の不透明領域取得、`libraryHashes` による公式 SVG ライブラリのハッシュ収集
@@ -73,7 +132,19 @@ pwsh -NoProfile -File ./scripts/validate.ps1 ./architecture.drawio.png -Source .
 
 ## Multi-AZ Web の基準図
 
-CloudFront と ALB を入口にし、2 つの AZ に EC2・NAT Gateway と RDS MySQL を配置する構成では、[編集可能な基準図](examples/multi-az-web.drawio)を複製して始める。DNS と WAF は短い縦線、ALB は 2 つの AZ の間、EC2 と DB は AZ ごとに同じ列にある。Auto Scaling の枠は EC2 の列だけを囲む。まず要件との差分を確認し、AZ・リージョンの識別子、必要なサービス、矢印の向きを合わせる。
+CloudFront と ALB を入口にし、2 つの AZ に EC2・NAT Gateway と RDS MySQL を配置する構成では、[編集可能な基準図](examples/multi-az-web.drawio)を複製して始める。DNS と WAF は短い縦線、ALB は 2 つの AZ の間、EC2 と DB は AZ ごとに同じ列にある。Auto Scaling の枠は EC2 の列だけを囲む。まず要件との差分を確認し、AZ・リージョンの識別子、必要なサービス、矢印の向きを合わせる。**要件と完全に一致する場合は、複製後に中身を編集せず、上記の機械検証（`validate.ps1` / `validate.mjs`）と目視確認のみでよい。**
+
+基準図の収録内容（XML を毎回読まずに差分判定するための対応表）:
+
+- **グループ（11）**: `region` (`Region (ap-northeast-1)`), `vpc` (`VPC`), `az1` (`Availability Zone (ap-northeast-1a)`), `pub1` (`Public Subnet`), `priv1` (`Private Subnet`), `az2` (`Availability Zone (ap-northeast-1c)`), `pub2` (`Public Subnet`), `priv2` (`Private Subnet`), `db-primary` (`RDS MySQL (primary)`), `db-standby` (`RDS MySQL (standby)`), `asg` (`Auto Scaling Group`, `awsGroupMembers="ec2a,ec2c"`)
+- **サービス（16）**:
+  - リージョン外: `client`（クライアント）, `cloudfront`（CloudFront）, `route53`（Route 53）, `waf`（WAF）, `iam`（IAM）
+  - リージョン内 VPC 外: `s3`（S3）, `cloudwatch`（CloudWatch）, `secrets`（Secrets Manager）
+  - VPC 直下: `alb`（ALB）, `igw`（Internet Gateway）
+  - サブネット内: `nat1` / `nat2`（NAT Gateway）, `ec2a` / `ec2c`（インスタンス）, `rdsprimary` / `rdsstandby`（RDS）
+- **透明な子接続点（4）**: `dns-anchor` (`route53`), `waf-anchor` (`waf`), `metrics-anchor` (`cloudwatch`), `secret-anchor` (`secrets`)
+- **接続（17）**: `dns` (`client`→`dns-anchor`, 破線), `waf-association` (`cloudfront`→`waf-anchor`, 破線), `https` (`client`→`cloudfront`), `static-origin` (`cloudfront`→`s3`), `dynamic-origin` (`cloudfront`→`alb`), `web-a` (`alb`→`ec2a`), `web-c` (`alb`→`ec2c`), `egress-a` (`ec2a`→`nat1`, 破線), `egress-c` (`ec2c`→`nat2`, 破線), `nat-route-a` (`nat1`→`igw`, 破線), `nat-route-c` (`nat2`→`igw`, 破線), `database-a` (`ec2a`→`rdsprimary`), `database-c` (`ec2c`→`rdsprimary`), `replication` (`rdsprimary`→`rdsstandby`, 破線), `monitoring` (`ec2a`→`metrics-anchor`, 破線), `secrets-access` (`ec2a`→`secret-anchor`, 破線), `instance-role` (`ec2c`→`iam`, 破線)
+- **既知の `WARN`**: `s3` ↔ `cloudwatch` 間の水平間隔 18 gdot（`service_whitespace`、しきい値 8）。基準図由来の意図的な配置のため、そのまま利用する場合は許容する。
 
 同じ構成を変更するときは、接続点と途中点を持つコネクタを維持する。全体の自動整列・自動配線をかけると、明示した通路や枠の余白が消える。経路が混み始めたら主通信を先に通し、補助線を追加するごとに SVG を確認する。サブネット見出しを別グループの枠が横切る、Auto Scaling 枠に DB が入る、矢じりが外れた場合は、図の配置を直して再書き出しする。
 
@@ -119,7 +190,20 @@ CloudFront と ALB を入口にし、2 つの AZ に EC2・NAT Gateway と RDS M
 2. **図形** — インストール済みライブラリまたは公式配布元で、各図形の完全なスタイルを照合する。`mxgraph.aws4` の文字列一致では存在を確認できない。特に IAM のような背景色だけのタイル、グループ左上の空の色枠、汎用 ELB に ALB とだけ記した代用を見逃さない。背景と内部の記号を別々に確認する。
 3. **配線** — SVG 検証のエラーを修正する。遠回りの警告は、近いポートや少ない曲がりで引ける経路と比較し、短くできる場合は引き直す。残る場合は避ける必要がある障害物を特定する。書き出した線を端点から一本ずつ追い、最初と最後の区間、意図しない折り返し、矢じりとラベルの間隔を確認する。経路を修正したら再書き出しして検査する。
 4. **画像** — 原則として白背景で出力する。透明な PNG は白背景に重ねて確認する。全体で余白と境界を確認し、拡大して矢印を一本ずつ始点から終点まで追う。ALB から EC2 の線が NAT を貫通する、IAM の線が RDS を横切る、矢じりがサービス名に重なる場合は不合格。PNG 内の図データを復元し、図形と接続が元の XML と一致することも確認する。
-5. **確認できない場合** — 画像がなくても要件・所属・座標・経路の確認を実施する。未確認の図形や経路、未達の要件を具体的に列挙し、編集用ファイルを暫定版として渡す。後から PNG が提供されたらその画像を使って目視確認を再開する。
+5. **確認できない場合（draw.io 不在時の報告テンプレート）** — 画像がなくても要件・所属・座標・経路の確認を実施する。未確認の図形や経路、未達の要件を具体的に列挙し、編集用 `.drawio` を暫定版として渡す。後から PNG が提供されたらその画像を使って目視確認を再開する。draw.io 不在で PNG を書き出せない場合は、以下の形式で報告する。
+
+```markdown
+- 成果物: `<ファイル名>.drawio`（暫定版。`.drawio.png` / `.drawio.svg` は未生成）
+- 実行環境: ランタイム `<uv / python / node>`、draw.io Desktop `<未導入 / 障害内容>`
+- XML 検証結果: `FAIL <件数>` / `WARN <件数>` / `UNKNOWN <件数>`（`PASS` 済み項目を記載）
+- 未検証の範囲:
+  - 描画後の線とアイコン・ラベル・グループ境界の交差（`-RenderedSvg` 未実施）
+  - 400% PNG の書き出し・埋め込み XML 一致・目視確認
+  - `icon_origin`（`-LibraryDir` 未指定のため公式 SVG とのバイト一致は未照合）
+  - その他環境固有の未確認事項（例: Python 不在のため `standoff.py` 未実行）
+- 既知の許容事項: （例: 基準図由来の `s3` ↔ `cloudwatch` 18 gdot の `service_whitespace` WARN）
+- 次のアクション: draw.io Desktop 導入（`./scripts/install-drawio.ps1`）後に PNG/SVG を書き出し、`-RenderedSvg` 検証と目視確認を実施する。
+```
 
 ## RDS Multi-AZ
 

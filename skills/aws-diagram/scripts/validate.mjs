@@ -75,6 +75,19 @@ function parseMaxWhitespace(value) {
   return parsed;
 }
 
+const USAGE = `Usage: node validate.mjs <input> [options]
+
+Options:
+  --source FILE          Original .drawio XML to compare with embedded diagram
+  --requirements FILE    JSON file with required nodes/edges
+  --library-dir DIR      draw.io XML libraries for matching embedded official SVGs
+  --rendered-svg FILE    SVG export with embedded diagram (-e) for collision checks
+  --max-whitespace N     Warn above this many gdot (0.25-1000, default: 8)
+  --json                 Output machine-readable JSON
+  -h, --help             Show this help message
+
+PowerShell-style parameters (-Source, -Requirements, ...) belong to validate.ps1.`;
+
 function main() {
   try {
     const { values, positionals } = parseArgs({
@@ -87,10 +100,15 @@ function main() {
         'rendered-svg': { type: 'string' },
         'max-whitespace': { type: 'string', default: '8' },
         json: { type: 'boolean', default: false },
+        help: { type: 'boolean', short: 'h', default: false },
       },
     });
+    if (values.help) {
+      console.log(USAGE);
+      return 0;
+    }
     if (positionals.length !== 1) {
-      throw new Error('Usage: validate.mjs <input> [--source FILE] [--requirements FILE] [--library-dir DIR] [--rendered-svg FILE] [--max-whitespace N] [--json]');
+      throw new Error(USAGE);
     }
     const maxWhitespace = parseMaxWhitespace(values['max-whitespace']);
     const report = validate(positionals[0], {
@@ -111,7 +129,11 @@ function main() {
     }
     return report.some(item => item.status === 'FAIL') ? 1 : 0;
   } catch (error) {
-    console.error('ERROR:', error instanceof Error ? error.message : String(error));
+    const message = error instanceof Error ? error.message : String(error);
+    console.error('ERROR:', message);
+    if (error && error.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION') {
+      console.error('Hint: validate.mjs uses GNU-style options (e.g. --requirements FILE). For PowerShell-style parameters (e.g. -Requirements), use validate.ps1.');
+    }
     return 2;
   }
 }
