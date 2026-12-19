@@ -181,6 +181,111 @@ class ValidationTests(unittest.TestCase):
             validator.check_rendered_svg(path, [graph], report)
             self.assertFalse(any(r['status'] == 'FAIL' for r in report))
 
+    def test_private_subnet_heading_and_cross_az_asg_padding(self):
+        def group(ident, label, x, y, w, h, align='left', metadata=''):
+            return (f'<mxCell id="{ident}" value="{label}" vertex="1" parent="1" {metadata} '
+                    f'style="shape=mxgraph.aws4.group;dashed=1;align={align};">'
+                    f'<mxGeometry x="{x}" y="{y}" width="{w}" height="{h}"/></mxCell>')
+
+        subnet_a = group('a', 'Private Subnet', 0, 40, 200, 200, 'right')
+        subnet_c = group('c', 'Private Subnet', 0, 280, 200, 200)
+        overlay = group('asg', 'Auto Scaling Group', 0, 80, 120, 320,
+                        metadata='awsGroupMembers="service,second"')
+        svc = XML[XML.index('<mxCell id="service"'):XML.index('</root>')]
+        first = svc.replace('parent="1"', 'parent="a"')
+        second = svc.replace('id="service"', 'id="second"').replace('parent="1"', 'parent="c"')
+        def checks(overlay_style, first_subnet):
+            xml = XML.replace(svc, first_subnet + subnet_c + overlay_style + first + second)
+            report = []
+            validator.check_graph(validator.diagrams(xml)[0], report, 1)
+            return {(r['code'], r['cell']) for r in report if r['status'] == 'FAIL'}
+
+        issues = checks(overlay, subnet_a)
+        self.assertIn(('subnet_heading_alignment', 'a'), issues)
+        self.assertIn(('asg_member_padding', 'second'), issues)
+        self.assertNotIn(('group_spacing', 'a'), issues)
+        larger = overlay.replace('height="320"', 'height="360"')
+        self.assertEqual(checks(larger, subnet_a.replace('align=right', 'align=left')), set())
+        self.assertIn(('asg_members', 'asg'), checks(overlay.replace(',second', ',missing'), subnet_a))
+
+    def test_rendered_asg_overlay_checks_non_child_label_and_header(self):
+        group_xml = ('<mxCell id="asg" parent="1" vertex="1" value="Auto Scaling group" awsGroupMembers="service" '
+                     'style="shape=mxgraph.aws4.group;dashed=1;">'
+                     '<mxGeometry width="120" height="160"/></mxCell>')
+        xml = XML.replace('</root>', group_xml + '</root>')
+        graph = validator.diagrams(xml)[0]
+        svg = ET.Element('svg', content=xml)
+        group = ET.SubElement(svg, 'g', {'data-cell-id': 'asg'})
+        ET.SubElement(group, 'path', d='M 0 0 L 120 0')
+        service = ET.SubElement(svg, 'g', {'data-cell-id': 'service'})
+        raster = (validator.PNG + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 6, 0, 0, 0))
+                  + chunk(b'IDAT', zlib.compress(bytes((0, 0, 0, 0, 255)))) + chunk(b'IEND', b''))
+        href = 'data:image/png;base64,' + base64.b64encode(raster).decode()
+        heading = ET.SubElement(group, 'image', {'x': '32', 'y': '65', 'width': '60', 'height': '12',
+                                               '{http://www.w3.org/1999/xlink}href': href})
+        label = ET.SubElement(service, 'image', {'x': '40', 'y': '145', 'width': '40', 'height': '12',
+                                                '{http://www.w3.org/1999/xlink}href': href})
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'rendered.svg'
+            ET.ElementTree(svg).write(path, encoding='utf-8')
+            report = []
+            validator.check_rendered_svg(path, [graph], report)
+            self.assertEqual({r['code'] for r in report if r['status'] == 'FAIL'},
+                             {'rendered_asg_header_padding', 'rendered_asg_label_padding'})
+            heading.set('y', '20')
+            label.set('y', '130')
+            ET.ElementTree(svg).write(path, encoding='utf-8')
+            report = []
+            validator.check_rendered_svg(path, [graph], report)
+            self.assertFalse(any(r['status'] == 'FAIL' for r in report))
+
+    def test_route53_and_waf_use_bottom_standoffs_from_below(self):
+        for name, shape, source in [('Route 53', 'route_53', 'client'), ('WAF', 'waf', 'CloudFront')]:
+            with self.subTest(shape=shape):
+                xml = XML.replace('value="RDS"', f'value="{name}"').replace('aws4.rds', f'aws4.{shape}')
+                xml = xml.replace('</root>', f'<mxCell id="sender" value="{source}" parent="1" vertex="1">'
+                                             '<mxGeometry x="40" y="240" width="40" height="40"/></mxCell>'
+                                             '<mxCell id="edge" parent="1" edge="1" source="sender" target="service" '
+                                             'style="entryX=0;entryY=0.5;exitX=0.5;exitY=0;"/>'
+                                             '</root>')
+                graph = validator.diagrams(xml)[0]
+                report = []
+                validator.check_graph(graph, report, 1)
+                self.assertTrue(any(r['code'] == 'preferred_bottom_entry' and r['status'] == 'FAIL'
+                                    for r in report))
+                standoff.attach(graph, 'edge', 'service', 24)
+                report = []
+                validator.check_graph(graph, report, 1)
+                self.assertFalse(any(r['code'] == 'preferred_bottom_entry' for r in report))
+
+    def test_rendered_terminal_run_counts_round_turns_and_ignores_jumps(self):
+        xml = XML.replace('</root>', '<mxCell id="group" vertex="1" parent="1" style="shape=mxgraph.aws4.group;">'
+                                     '<mxGeometry width="400" height="400"/></mxCell>'
+                                     '<mxCell id="edge" edge="1" parent="1" source="group" target="service"/>'
+                                     '</root>')
+        graph = validator.diagrams(xml)[0]
+        svg = ET.Element('svg', content=xml)
+        group = ET.SubElement(svg, 'g', {'data-cell-id': 'group'})
+        ET.SubElement(group, 'path', d='M 0 0 L 400 0')
+        edge = ET.SubElement(svg, 'g', {'data-cell-id': 'edge'})
+        line = ET.SubElement(edge, 'path', {'pointer-events': 'stroke'})
+        cases = [
+            ('M 100 200 L 140 200 Q 145 200 145 205 L 145 208', {'target'}),
+            ('M 100 200 L 103 200 L 103 260', {'source'}),
+            ('M 100 200 L 103 200 C 105 190 108 190 110 200 L 140 200 Q 145 200 145 205 L 145 220', set()),
+            ('M 100 200 L 145 200', set()),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'rendered.svg'
+            for trace, expected in cases:
+                with self.subTest(trace=trace):
+                    line.set('d', trace)
+                    ET.ElementTree(svg).write(path, encoding='utf-8')
+                    report = []
+                    validator.check_rendered_svg(path, [graph], report)
+                    self.assertEqual({r['detail'].split()[0] for r in report
+                                      if r['code'] == 'rendered_terminal_bend' and r['status'] == 'FAIL'}, expected)
+
     def test_rendered_route_detour(self):
         xml = XML.replace('</root>', '<mxCell id="group" vertex="1" parent="1" style="shape=mxgraph.aws4.group;">'
                                      '<mxGeometry width="400" height="400"/></mxCell>'
@@ -195,6 +300,7 @@ class ValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'rendered.svg'
             for trace, expected in [('M 40 200 L 140 200', False),
+                                    ('M 40 200 L 40 214 L 140 214 L 140 200', True),
                                     ('M 40 200 L 40 320 L 140 320 L 140 200', True)]:
                 with self.subTest(trace=trace):
                     line.set('d', trace)

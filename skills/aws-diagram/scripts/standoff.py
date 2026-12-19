@@ -54,7 +54,7 @@ def main():
     parser.add_argument('--edge',required=True); parser.add_argument('--service',required=True)
     parser.add_argument('--offset-y',type=float,required=True,help='Anchor top offset below icon in diagram units')
     parser.add_argument('--fraction',type=float,choices=(.25,.5,.75),default=.5)
-    parser.add_argument('--waypoint',action='append',help='Absolute X,Y waypoint; repeat in order')
+    parser.add_argument('--waypoint',action='append',help='X,Y relative to the edge parent; repeat in order')
     args=parser.parse_args()
     try:
         if Path(args.input).resolve() == Path(args.output).resolve(): raise ValueError('Output must differ from input')

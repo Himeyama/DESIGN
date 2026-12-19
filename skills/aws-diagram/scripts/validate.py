@@ -118,6 +118,31 @@ def is_service(style):
             or shape == 'image' and style.get('image', '').startswith('data:image/svg+xml'))
 
 
+def group_label(cell):
+    return ' '.join(re.sub(r'<[^>]*>', ' ', cell.get('value', '')).casefold().split())
+
+
+def scaling_group(cell):
+    style = style_map(cell.get('style', ''))
+    return 'auto scaling group' in group_label(cell) or (
+        'auto_scaling_group' in style.get('grIcon', '').casefold()
+    )
+
+
+def scaling_members(group, cells):
+    explicit = group.get('awsGroupMembers')
+    if explicit is not None:
+        return [member.strip() for member in explicit.split(',') if member.strip()]
+    return [ident for ident, cell in cells.items()
+            if cell.get('parent') == group.get('id') and cell.get('vertex') == '1'
+            and is_service(style_map(cell.get('style', '')))]
+
+
+def inside_gaps(inner, outer):
+    left, top, right, bottom = inner
+    return left-outer[0], top-outer[1], outer[2]-right, outer[3]-bottom
+
+
 def load_library_hashes(directory):
     hashes = set()
     for path in sorted(Path(directory).glob('*.xml')):
@@ -173,6 +198,22 @@ def check_graph(graph, report, page, library_hashes=None, max_whitespace=8):
                 raise ValueError('Missing parent ' + parent)
             current = by_id.get(parent)
         return x, y
+    scaling_groups = {
+        ident: scaling_members(cell, by_id)
+        for ident, cell in by_id.items() if cell.get('vertex') == '1' and scaling_group(cell)
+    }
+
+    def ancestors(ident):
+        visited = set()
+        while ident in by_id and ident not in visited:
+            visited.add(ident)
+            ident = by_id[ident].get('parent')
+        return visited
+
+    overlay_ancestors = {
+        ident: {ancestor for member in members for ancestor in ancestors(member)}
+        for ident, members in scaling_groups.items() if by_id[ident].get('awsGroupMembers') is not None
+    }
     services = []
     for cell in cells:
         ident = cell.get('id')
@@ -184,6 +225,8 @@ def check_graph(graph, report, page, library_hashes=None, max_whitespace=8):
         style = style_map(cell.get('style', ''))
         geom = cell.find('mxGeometry')
         if cell.get('vertex') == '1' and style.get('shape', '').startswith('mxgraph.aws4.group'):
+            if group_label(cell).startswith('private subnet') and style.get('align') != 'left':
+                add('FAIL', 'subnet_heading_alignment', 'Private Subnet heading must be left-aligned beside its icon', ident)
             if style.get('dashed') != '1' or style.get('grStroke') == '0':
                 add('FAIL', 'group_border', 'AWS group boundary must be visible and dashed', ident)
             if geom is not None and grid > 0:
@@ -289,6 +332,32 @@ def check_graph(graph, report, page, library_hashes=None, max_whitespace=8):
 
     if grid > 0:
         unit = grid * 4
+        for ident, members in scaling_groups.items():
+            group = by_id[ident]
+            if not members or len(set(members)) != len(members):
+                add('FAIL', 'asg_members', 'List each member exactly once in awsGroupMembers for an overlay', ident)
+                continue
+            try:
+                gx, gy = position(group)
+                geom = group.find('mxGeometry')
+                if geom is None:
+                    raise ValueError('Auto Scaling group has no geometry')
+                bounds = gx, gy, gx+number(geom.get('width')), gy+number(geom.get('height'))
+                for member in members:
+                    cell = by_id.get(member)
+                    geometry = cell.find('mxGeometry') if cell is not None else None
+                    if (geometry is None or cell.get('vertex') != '1' or geometry.get('relative') == '1'
+                            or not is_service(style_map(cell.get('style', '')))):
+                        add('FAIL', 'asg_members', f'{member} is not an absolute AWS service vertex', ident)
+                        continue
+                    x, y = position(cell)
+                    icon = x, y, x+number(geometry.get('width')), y+number(geometry.get('height'))
+                    if min(inside_gaps(icon, bounds)) < unit - 1e-6:
+                        add('FAIL', 'asg_member_padding',
+                            f'Auto Scaling group {ident} must leave at least 1 gdot around the member icon', member)
+            except ValueError as error:
+                add('FAIL', 'geometry', str(error), ident)
+
         threshold = max_whitespace * unit
         # Compare declared rectangles, not rendered text or paths. Large spaces
         # can be intentional routing corridors, so these are warnings only.
@@ -311,6 +380,9 @@ def check_graph(graph, report, page, library_hashes=None, max_whitespace=8):
             groups = [child for child in children if style_map(child[0].get('style', '')).get('shape', '').startswith('mxgraph.aws4.group')]
             for i, a in enumerate(groups):
                 for b in groups[i+1:]:
+                    aid, bid = a[0].get('id'), b[0].get('id')
+                    if aid in overlay_ancestors.get(bid, ()) or bid in overlay_ancestors.get(aid, ()):
+                        continue
                     gx = max(a[1]-b[3], b[1]-a[3], 0)
                     gy = max(a[2]-b[4], b[2]-a[4], 0)
                     if gx == 0 and gy == 0:
@@ -421,7 +493,25 @@ def check_graph(graph, report, page, library_hashes=None, max_whitespace=8):
             except (ValueError, TypeError):
                 add('UNKNOWN', 'port_position', 'Explicit connection coordinates are required to check side positions', edge.get('id'))
         if src is not None and dst is not None:
-            source_kind, target_kind = service_kind(src), service_kind(dst)
+            source_kind = service_kind(src)
+            target_service = by_id.get(dst.get('awsLabelAnchorFor'), dst)
+            target_kind = service_kind(target_service)
+            if target_kind == 'route53' or (target_kind == 'waf' and source_kind == 'cloudfront'):
+                source_geom = src.find('mxGeometry')
+                target_geom = target_service.find('mxGeometry')
+                if source_geom is not None and target_geom is not None:
+                    try:
+                        _, source_y = position(src)
+                        _, target_y = position(target_service)
+                        bottom_entry = (target_service is not dst
+                                        and number(edge_style.get('entryX'), -1) == .5
+                                        and number(edge_style.get('entryY'), -1) == 1)
+                        if source_y >= target_y + number(target_geom.get('height')) and not bottom_entry:
+                            add('FAIL', 'preferred_bottom_entry',
+                                'Source is below its target; connect upward to a child anchor below the target label',
+                                edge.get('id'))
+                    except ValueError:
+                        pass
             if source_kind == 'route53' and target_kind == 'cloudfront':
                 add('FAIL', 'dns_as_proxy', 'Route 53 must not forward traffic to CloudFront; show client DNS and HTTPS separately', edge.get('id'))
             if source_kind == 'waf' and target_kind != 'cloudfront':
@@ -521,6 +611,28 @@ def label_alpha_bounds(data):
     return bounds, width, height
 
 
+def distance(a, b):
+    return abs(a[0]-b[0]) + abs(a[1]-b[1])
+
+
+def terminal_straight(pieces):
+    """Return visible straight-run length before the first change of direction."""
+    length = 0
+    direction = None
+    for start, end in pieces:
+        dx, dy = end[0]-start[0], end[1]-start[1]
+        step = (0 if abs(dx) < .05 else (1 if dx > 0 else -1),
+                0 if abs(dy) < .05 else (1 if dy > 0 else -1))
+        if step == (0, 0):
+            continue
+        # A curved jump whose endpoints lie on the same axis keeps its direction.
+        if (step[0] and step[1]) or (direction is not None and step != direction):
+            return length
+        direction = step
+        length += distance(start, end)
+    return None
+
+
 def check_rendered_svg(path, graphs, report):
     def add(level, code, detail, cell=None):
         report.append(dict(status=level, code=code, page=1, cell=cell, detail=detail))
@@ -605,7 +717,7 @@ def check_rendered_svg(path, graphs, report):
             continue
         style = style_map(cell.get('style', ''))
         service = is_service(style)
-        group = style.get('shape', '').startswith('mxgraph.aws4.group')
+        group = style.get('shape', '').startswith('mxgraph.aws4.group') or scaling_group(cell)
         if not (service or group):
             continue
         x, y = pos(cell)
@@ -655,6 +767,20 @@ def check_rendered_svg(path, graphs, report):
                 add('FAIL', 'rendered_label_padding',
                     f'Label does not fit within group {group_id} with {clearance:g} units of clearance', ident)
 
+    for group_id, bounds in group_bounds.items():
+        if not scaling_group(cells[group_id]):
+            continue
+        headers = group_headers[group_id]
+        for member in scaling_members(cells[group_id], cells):
+            if member in vertex_bounds and headers:
+                header_bottom = max(rect[3] for rect in headers)
+                if vertex_bounds[member][1] - header_bottom < grid - .5:
+                    add('FAIL', 'rendered_asg_header_padding',
+                        f'Member must start at least 1 dot below Auto Scaling group {group_id} header', member)
+            if member in label_bounds and min(inside_gaps(label_bounds[member], bounds)) < grid - .5:
+                add('FAIL', 'rendered_asg_label_padding',
+                    f'Member label must stay at least 1 dot inside Auto Scaling group {group_id}', member)
+
     segments = []; arrow_segments = []
     for ident, edge in cells.items():
         if edge.get('edge') != '1': continue
@@ -665,9 +791,11 @@ def check_rendered_svg(path, graphs, report):
         tokens = re.findall(r'[A-Za-z]|[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?', paths[0].get('d'))
         i=0; current=None; valid=True
         first_segment = len(segments)
+        pieces = []
         while i < len(tokens):
             cmd=tokens[i]; i += 1
             try:
+                start = current
                 if cmd in ('M','L'):
                     point=(float(tokens[i]),float(tokens[i+1])); i+=2
                     if cmd == 'L' and current is not None:
@@ -693,19 +821,24 @@ def check_rendered_svg(path, graphs, report):
                         segments.append((ident,prev,point)); prev=point
                     current=end
                 else: valid=False; break
+                if start is not None:
+                    pieces.append((start, current))
             except (ValueError, IndexError): valid=False; break
         if not valid or len(segments) == first_segment:
             add('UNKNOWN', 'rendered_edge', 'Unsupported or empty SVG path; manual review required', ident)
         else:
-            path_segments = segments[first_segment:]
-            length = sum(abs(a[0]-b[0]) + abs(a[1]-b[1]) for _, a, b in path_segments)
-            start, end = path_segments[0][1], path_segments[-1][2]
-            direct = abs(start[0]-end[0]) + abs(start[1]-end[1])
-            # Manhattan distance ignores blockers. Flag substantial backtracking
-            # for review and leave justified detours to the visual check.
-            if grid > 0 and edge.get('source') != edge.get('target') and length > max(1.5 * direct, direct + 8 * grid):
-                add('WARN', 'rendered_edge_detour',
-                    f'Path measures {length:g} units versus {direct:g} directly; review ports and routing', ident)
+            length = sum(distance(start, end) for start, end in pieces)
+            direct = distance(pieces[0][0], pieces[-1][1])
+            excess = length - direct
+            if grid > 0 and edge.get('source') != edge.get('target'):
+                if excess > max(4 * grid, .5) or excess > max(.25 * direct, 2 * grid):
+                    add('WARN', 'rendered_edge_detour',
+                        f'Path measures {length:g} units versus {direct:g} directly; compare shorter routes', ident)
+                for side, trace in (('source', pieces), ('target', [(end, start) for start, end in reversed(pieces)])):
+                    straight = terminal_straight(trace)
+                    if straight is not None and straight < grid - .05:
+                        add('FAIL', 'rendered_terminal_bend',
+                            f'{side} has only {straight:g} straight units before a turn; at least 1 dot required', ident)
         for arrow in (p for p in element.iter() if p.tag.endswith('path') and p.get('pointer-events') == 'all' and p.get('fill','').lower() not in ('none','') and p.get('d')):
             tokens = re.findall(r'[A-Za-z]|[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?', arrow.get('d'))
             try:
