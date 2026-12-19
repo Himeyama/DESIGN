@@ -55,6 +55,20 @@ uv run --no-project python ./scripts/standoff.py ./architecture.drawio ./archite
 
 uv が利用できない場合は Python 3.9 以上の `python` で同じスクリプトを実行する。入力は単一ページの非圧縮 XML とし、出力は別ファイルにする。`--offset-y` はアイコン下端から透明接続点上端までの図面単位であり、19 は例にすぎない。ラベルの描画位置を確認して決める。`--fraction` は辺の 1/4・1/2・3/4 を指定し、同じ辺の矢印の本数に応じた接続位置の規則に従う。途中点はエッジの親からの相対座標で `--waypoint X,Y` を必要な回数指定する。編集後は SVG を書き出して検証し、矢じりとラベルの間隔、線の重なり、実際の経路を確認する。不要な遠回りを避け、アイコンに入る直前の角丸と矢じりの間にも十分な直線区間を確保する。
 
+### Node.js モジュール
+
+検証ロジックは Node.js 20 以上の ES モジュールとしても提供されている（CLI スクリプトおよび `validate.ps1` からの Node.js 実行は未提供のため、コマンドライン実行には引き続き上記の `validate.ps1` と `standoff.py` を使用する）。Node.js と依存パッケージ（`saxes`）は `setup.ps1` の対象外のため、利用時は次を実行して依存を導入する。
+
+```powershell
+npm ci --prefix ./scripts
+```
+
+- [scripts/diagram-io.mjs](scripts/diagram-io.mjs) — PNG/XML の読み書き、`canonical` 比較、`labelAlphaBounds` によるラベル PNG の不透明領域取得、`libraryHashes` による公式 SVG ライブラリのハッシュ収集
+- [scripts/diagram-graph.mjs](scripts/diagram-graph.mjs) — `checkGraph`・`checkRequirements` による XML・座標・余白・接続の検証、およびスタイル・境界・経路計算ヘルパー
+- [scripts/diagram-rendered.mjs](scripts/diagram-rendered.mjs) — `checkRenderedSvg` による XML 埋め込み SVG の線・矢じり・ラベル・グループ見出しの交差検証
+
+依存定義は [scripts/package.json](scripts/package.json) と [scripts/package-lock.json](scripts/package-lock.json) を参照。
+
 ## Multi-AZ Web の基準図
 
 CloudFront と ALB を入口にし、2 つの AZ に EC2・NAT Gateway と RDS MySQL を配置する構成では、[編集可能な基準図](examples/multi-az-web.drawio)を複製して始める。DNS と WAF は短い縦線、ALB は 2 つの AZ の間、EC2 と DB は AZ ごとに同じ列にある。Auto Scaling の枠は EC2 の列だけを囲む。まず要件との差分を確認し、AZ・リージョンの識別子、必要なサービス、矢印の向きを合わせる。
