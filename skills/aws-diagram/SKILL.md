@@ -7,28 +7,22 @@ description: AWS の構成図を公式アイコンと draw.io で作成・編集
 
 ## 実行経路チェックリスト
 
-作業開始前に、このスキルのディレクトリを基準に利用可能なツールを確認する。
-
-1. **PowerShell 7 (`pwsh`)** — `./scripts/*.ps1` は `#Requires -Version 7.0` のため、Windows PowerShell 5.1 (`powershell.exe`) では実行できない。`pwsh` が無い環境では、`validate.ps1` の代わりに Node.js で `node ./scripts/validate.mjs` を直接実行する（`setup.ps1` と `install-drawio.ps1` には `pwsh` 7 以上が必要）。
-2. **検証ランタイム** — `validate.ps1` の既定（`-Runtime auto`）は **`uv` (0.8.0+) → `python` (3.9+) → `node` (20+)** の順に探す。
-   - **Python (`uv` / `python`) が無い場合**: 先に `npm ci --prefix ./scripts` を実行して `saxes` を導入する。これを省略すると `ERR_MODULE_NOT_FOUND: saxes` で失敗する。導入後は `validate.ps1 -Runtime node` または `node ./scripts/validate.mjs` を実行する。
-3. **draw.io Desktop** — 未導入の場合は `pwsh -NoProfile -File ./scripts/install-drawio.ps1` で機械的に導入できる。ネットワークや権限の制約で導入できない場合は、後述の「draw.io 不在時の報告テンプレート」を使って XML 暫定納品として報告する。
-4. **一時ファイル** — `inspect.mjs` のような確認用スクリプトや一時コピーはリポジトリ外（Windows: `$env:TEMP`、macOS/Linux: `${TMPDIR:-/tmp}`）に作成し、作業後に削除する。
-
-```powershell
-# Python が無く Node.js 20+ のみある場合の最短手順
-npm ci --prefix ./scripts
-pwsh -NoProfile -File ./scripts/validate.ps1 ./architecture.drawio -Source ./architecture.drawio -Runtime node
-```
+1. **PowerShell 7 (`pwsh`)** — セットアップに必要。未導入なら PowerShell 7 を導入する。スクリプトは Windows PowerShell 5.1 では実行できない。
+2. **draw.io Desktop** — このスキルの実行ごとに、作図・編集・書き出しを始める前に「環境の準備」を実施する。未導入なら必ず導入し、サンプルの書き出しに成功してから先に進む。
+3. **検証ランタイム** — `validate.ps1` の既定（`-Runtime auto`）は **`uv` (0.8.0+) → `python` (3.9+) → `node` (20+)** の順に探す。Node.js を使う場合は先に `npm ci --prefix ./scripts` を実行して `saxes` を導入する。
+4. **一時ファイル** — 確認用スクリプトや一時コピーはリポジトリ外（Windows は `$env:TEMP`、macOS/Linux は `${TMPDIR:-/tmp}`）に作成し、作業後に削除する。
 
 ## 環境の準備
 
-PowerShell 7 以上で、このスキルのディレクトリを基準に次を実行する。既定では診断のみを行い、draw.io が見つかればサンプルを PNG に書き出して埋め込みデータ内の図形 ID と接続を照合する。
+このスキルのディレクトリを基準に、毎回次を実行する。未導入時は draw.io Desktop を導入し、導入済みなら既存の実行ファイルを使う。サンプルの PNG 書き出しと埋め込みデータ内の図形 ID・接続の照合が成功したことを確認する。
 
 ```powershell
-pwsh -NoProfile -File ./scripts/setup.ps1
-pwsh -NoProfile -File ./scripts/setup.ps1 -Install -DownloadIcons -CheckOnline
+pwsh -NoProfile -File ./scripts/setup.ps1 -Install
 ```
+
+導入や書き出しに失敗した場合は、既存の実行ファイルの場所やエラーを確認し、下記の導入手順や `-DrawioPath` で解消して再実行する。ネットワーク・権限・GUI 環境の制約で成功を確認できない場合は、作図を止めて、失敗したコマンドとエラーを報告する。
+
+AWS 公式アイコンの取得・登録やオンライン図形インデックスの確認が必要な場合は、セットアップに `-DownloadIcons` または `-CheckOnline` を追加する。
 
 ### draw.io Desktop の導入（install-drawio.ps1）
 
@@ -52,7 +46,7 @@ pwsh -NoProfile -File ./scripts/install-drawio.ps1 -Portable -InstallDir "$env:L
 - `-DownloadIcons` は AWS 公式ページに掲載された公式配布先からアイコン ZIP を取得し、既定の `~/.cache/aws-diagram` に保存する。取得元 URL と SHA-256 を `icons-manifest.json` に記録し、SVG を埋め込んだ draw.io カスタムライブラリを生成・登録する。`-CacheDir PATH` で保存先を変更できる。取得済み ZIP を使って再登録するには `-RegisterIcons` を指定する。公式素材の利用条件は配布元で確認する。
 - 自動登録は Windows の draw.io Desktop 32.8.8 以降に対応し、ユーザー環境変数 `DRAWIO_CONFIG_FILE` と生成した `drawio-config.json` を使用する。既存の同名設定を上書きせず、draw.io が起動中の場合も停止して案内する。登録後は既存のランチャーを再起動するか、必要に応じてサインアウト・サインインする。組織ポリシーや既存のエディター設定が優先される場合がある。ライブラリと設定ファイルは移動・削除しない。macOS / Linux の自動登録は未対応。
 - `-CheckOnline` は draw.io のオンライン図形検索インデックスを確認する。図形の具体的なスタイルは drawio スキルの検索手段またはローカルのライブラリで個別に確認する。既存の Python サンプルを使用する場合の Python と NetworkX は、このセットアップの対象外。
-- カスタム配置の場合は `-DrawioPath PATH` を指定する。draw.io が不足する場合、あるいは指定した処理が失敗した場合は終了コード 1 を返す。ネットワーク、インストール権限、GUI 実行環境が使えない場合は、その制約を報告し、可能な範囲で XML 作図を続ける。
+- カスタム配置の場合は `-DrawioPath PATH` を指定する。draw.io が不足する場合や指定した処理が失敗した場合は終了コード 1 を返す。
 - `-SmokeOutput PATH` を付けると、描画確認用のサンプル PNG を保存できる。
 - 自動テストは PNG と埋め込みデータの基本的な整合性を確認するものであり、AWS 図形の描画、公式素材との対応、ラベルや経路の品質は保証しない。出力画像と個々の図形を納品前に目視確認する。
 
@@ -178,9 +172,9 @@ CloudFront と ALB を入口にし、2 つの AZ に EC2・NAT Gateway と RDS M
 - AZ の数は構成要件に応じて決め、1 つに限定しない。特別な理由がない限り、各 AZ にはパブリックサブネットとプライベートサブネットを各 1 つ配置する。同種のグループは同じ行または列に整列し、空のグループは削除する。サブネットとその内側のセキュリティグループの境界には 1 gdot の余白を確保する。Internet Gateway のラベルも他のグループと 1 gdot 以上離す。必要な AWS サービスの配置要件を満たすための例外は維持する。
 - リージョンと AZ のラベルには識別子を含める（例: `Region (ap-northeast-1)`、`Availability Zone (ap-northeast-1a)`）。識別子が未指定なら適切な例を採用する。
 - 矢印の線と矢じりは黒にする。各サービスアイコンの上下左右それぞれの辺に、両端と 1/4・1/2・3/4 の位置の計 5 箇所の接続点を設ける。四隅は隣り合う辺で共有するため、接続点は計 16 個。draw.io XML では `points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[1,0.25,0],[1,0.5,0],[1,0.75,0],[1,1,0],[0.75,1,0],[0.5,1,0],[0.25,1,0],[0,1,0],[0,0.75,0],[0,0.5,0],[0,0.25,0]];outlineConnect=0;` と指定できる。矢じりは接続する辺に垂直にアイコンの内側を向け、矢印が 1 本の場合は辺の中点を使う。経路は可能な限り gdot の格子線または gdot の中心線に揃える。途中点を指定する場合も角丸の直交コネクタを使う。
-- draw.io の編集可能な図を埋め込んだ `.drawio.png` を 400%（CLI の `--scale 4`）で書き出す。図の保存前にグリッド、ラベル、矢印の向き、埋め込みと画像を確認する。書き出し手段が使えない場合、形式を偽装せず制約を伝える。
+- draw.io の編集可能な図を埋め込んだ `.drawio.png` を 400%（CLI の `--scale 4`）で書き出す。図の保存前にグリッド、ラベル、矢印の向き、埋め込みと画像を確認する。書き出しに失敗した場合は、導入済みの実行ファイルで障害を解消し、再書き出しする。
 - draw.io の利用方法は利用可能な drawio スキルに従う。公式アイコンの所在を検証し、見つからないアイコン名を推測しない。
-- CLI やアイコン検索に失敗しても作業を打ち切らず、ローカルの draw.io インストール先や公式素材、利用できる描画・書き出し手段を調べる。対応する AWS 図形が確認できる場合は、ネットワーク検索が使えなくても編集可能な図の生成を進める。画像書き出しや表示を実行できない場合は、確認できた範囲の編集用 `.drawio` を残し、未達の形式・確認事項と具体的な障害を明示する。外部サービスへの読み込みは適用される権限と承認に従う。
+- オンラインのアイコン検索に失敗した場合は、ローカルの公式素材や draw.io ライブラリで対象の図形を確認する。外部サービスへの読み込みは適用される権限と承認に従う。
 
 ## 納品前の判定
 
@@ -190,20 +184,7 @@ CloudFront と ALB を入口にし、2 つの AZ に EC2・NAT Gateway と RDS M
 2. **図形** — インストール済みライブラリまたは公式配布元で、各図形の完全なスタイルを照合する。`mxgraph.aws4` の文字列一致では存在を確認できない。特に IAM のような背景色だけのタイル、グループ左上の空の色枠、汎用 ELB に ALB とだけ記した代用を見逃さない。背景と内部の記号を別々に確認する。
 3. **配線** — SVG 検証のエラーを修正する。遠回りの警告は、近いポートや少ない曲がりで引ける経路と比較し、短くできる場合は引き直す。残る場合は避ける必要がある障害物を特定する。書き出した線を端点から一本ずつ追い、最初と最後の区間、意図しない折り返し、アイコンの辺に沿う区間、矢じりの向き、ラベル下の間隔を確認する。経路を修正したら再書き出しして検査する。
 4. **画像** — 原則として白背景で出力する。透明な PNG は白背景に重ねて確認する。全体で余白と境界を確認し、拡大して矢印を一本ずつ始点から終点まで追う。ALB から EC2 の線が NAT を貫通する、IAM の線が RDS を横切る、矢じりがサービス名に重なる場合は不合格。PNG 内の図データを復元し、図形と接続が元の XML と一致することも確認する。
-5. **確認できない場合（draw.io 不在時の報告テンプレート）** — 画像がなくても要件・所属・座標・経路の確認を実施する。未確認の図形や経路、未達の要件を具体的に列挙し、編集用 `.drawio` を暫定版として渡す。後から PNG が提供されたらその画像を使って目視確認を再開する。draw.io 不在で PNG を書き出せない場合は、以下の形式で報告する。
-
-```markdown
-- 成果物: `<ファイル名>.drawio`（暫定版。`.drawio.png` / `.drawio.svg` は未生成）
-- 実行環境: ランタイム `<uv / python / node>`、draw.io Desktop `<未導入 / 障害内容>`
-- XML 検証結果: `FAIL <件数>` / `WARN <件数>` / `UNKNOWN <件数>`（`PASS` 済み項目を記載）
-- 未検証の範囲:
-  - 描画後の線とアイコン・ラベル・グループ境界の干渉、および矢じりの向きと位置（`-RenderedSvg` 未実施）
-  - 400% PNG の書き出し・埋め込み XML 一致・目視確認
-  - `icon_origin`（`-LibraryDir` 未指定のため公式 SVG とのバイト一致は未照合）
-  - その他環境固有の未確認事項（例: Python 不在のため `standoff.py` 未実行）
-- 既知の許容事項: （例: 基準図由来の `s3` ↔ `cloudwatch` 18 gdot の `service_whitespace` WARN）
-- 次のアクション: draw.io Desktop 導入（`./scripts/install-drawio.ps1`）後に PNG/SVG を書き出し、`-RenderedSvg` 検証と目視確認を実施する。
-```
+5. **完了条件** — draw.io Desktop で PNG と SVG を書き出し、機械検証と目視確認を終えてから納品する。障害を解消できない場合は、失敗した工程と未確認の項目を報告する。
 
 ## RDS Multi-AZ
 
