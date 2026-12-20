@@ -22,6 +22,10 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(len(tree.findall(".//mxCell[@edge='1']")), 17)
         for i, link in enumerate(spec["edges"], 1):
             edge = cells[f"edge-{i}"]
+            style = dict(item.split("=", 1) for item in edge.get("style").split(";") if "=" in item)
+            self.assertEqual(style.get("edgeStyle"), "orthogonalEdgeStyle")
+            self.assertEqual(style.get("rounded"), "1")
+            self.assertNotEqual(style.get("noEdgeStyle"), "1")
             self.assertEqual(edge.get("source"), link["source"])
             terminal = cells[edge.get("target")]
             self.assertEqual(terminal.get("awsLabelAnchorFor", terminal.get("id")), link["target"])

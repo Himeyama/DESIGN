@@ -385,7 +385,7 @@ def generate(spec):
                                 relative="1", **{"as":"geometry"})
             ET.SubElement(geo, "mxPoint", x="-1", y="28", **{"as":"offset"})
             b, u = anchor.get("id"), 0.5
-        style = ("edgeStyle=orthogonalEdgeStyle;noEdgeStyle=1;rounded=1;arcSize=8;"
+        style = ("edgeStyle=orthogonalEdgeStyle;rounded=1;arcSize=8;"
                  "jumpStyle=arc;jumpSize=6;endArrow=block;endFill=1;strokeColor=#000000;"
                  f"exitX={first[2]};exitY={first[3]};exitPerimeter=0;exitDx={first[1][0]};exitDy={first[1][1]};"
                  f"entryX={u};entryY={v};entryPerimeter=0;dashed={int(dashed)};")
