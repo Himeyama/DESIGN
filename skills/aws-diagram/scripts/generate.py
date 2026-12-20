@@ -100,6 +100,12 @@ def layout(nodes, edges, region, asg):
         else:
             top.append(key)
 
+    top_y = 12 if rows or shared else 8
+    vy_base = top_y+8 if top else 8
+    framed = asg or any("role" in n for n in nodes.values())
+    # Public and private subnets share a height and icon baseline across AZs.
+    subnet_height = 20 if framed else 12
+    row_pitch = subnet_height + 12
     # DNS and WAF sit immediately above their clients.
     columns = []
     for pair in (("route53", "client"), ("waf", "cloudfront"), (None, "iam")):
@@ -109,54 +115,84 @@ def layout(nodes, edges, region, asg):
     for i, column in enumerate(columns):
         for j, key in enumerate(column):
             if key:
-                y = 4+j*16
+                y = 4+j*12
                 if nodes[key]["type"] == "iam" and rows:
-                    y = 32+48*len(rows)
+                    y = vy_base+row_pitch*len(rows)
                 elif j and not column[0] and not rows and not shared:
-                    y = 16
-                put(key, nodes[key]['type'], '1', 8+i*16, y)
+                    y = top_y
+                put(key, nodes[key]['type'], '1', 8+i*8, y)
     if asg and not rows:
         raise ValueError('asg requires EC2 instances')
     if not (top or shared or rows):
         return boxes
-    rx = 8 + len(columns)*16
-    vx, vy = rx+4, 28 if top else 12
-    ax = vx + (24 if shared else 4)
-    widths = {}
+    rx = 8 + len(columns)*8
+    vx, vy = rx+4, vy_base
+    ax = vx + (20 if shared else 4)
+    widths, slots, insets = {}, {}, {}
     for subnet in ("public", "private"):
         for row in rows.values():
             row[subnet].sort(key=lambda k: (nodes[k]["type"] == "rds", nodes[k]["type"] != "ec2"))
-        widths[subnet] = max((len(row[subnet]) for row in rows.values()), default=0)*24
-        if asg and widths[subnet]:
-            widths[subnet] += 8
+        # Size each aligned column to its widest member, including any frame.
+        count = max((len(row[subnet]) for row in rows.values()), default=0)
+        sizes = []
+        for j in range(count):
+            items = [nodes[row[subnet][j]] for row in rows.values() if len(row[subnet]) > j]
+            sizes.append(16 if any("role" in n or (asg and n["type"] == "ec2")
+                                   for n in items) else 4)
+        widths[subnet] = max(16, sum(sizes)+4*(count+1)) if count else 0
+        # A spanning ASG crosses later subnet headers. Leave a routing lane beside the title.
+        spans = asg and sum(any(nodes[k]["type"] == "ec2" for k in row[subnet])
+                            for row in rows.values()) > 1
+        insets[subnet] = 16 if spans else 4
+        widths[subnet] += insets[subnet]-4
+        slots[subnet] = sizes
     aw = max(32, sum(widths.values()) + (12 if all(widths.values()) else 8))
     vw = (ax-vx+aw+4) if rows else 24
-    vh = max(8+48*len(rows), 12+16*len(shared))
-    rw = max(32, vw+8, 8+16*len(top))
-    put("_region", "region", "1", rx, 4, rw, vy+vh if rows or shared else 28,
+    # Keep the ALB approach above the aligned NAT row.
+    shared_pitch = 8 if framed else 12
+    vh = max(4+row_pitch*len(rows), 4+shared_pitch*len(shared))
+    # Allow extra space only for labels wider than the normal 8-dot pitch.
+    positions = []
+    cursor = 4
+    for k in top:
+        kind = nodes[k]["type"]
+        span = {"secrets": 12, "cloudwatch": 8, "api_gateway": 8,
+                "dynamodb": 8, "lambda": 6}.get(kind, 4)
+        # Round the left edge up to the next 4-dot grid line.
+        center = ((cursor + span//2 + 1)//4)*4+2
+        positions.append(center-2)
+        cursor = center+span//2+1
+    top_width = max(cursor, positions[-1]+8) if top else 0
+    rw = max(20, vw+8 if rows or shared else 0, top_width)
+    rw = (rw+3)//4*4
+    put("_region", "region", "1", rx, 4, rw, vy+vh if rows or shared else 12,
         f"Region ({region})")
-    stride = 4*((rw-20)//(4*max(1,len(top)-1)))
     for i, k in enumerate(top):
-        put(k, nodes[k]["type"], "_region", rx+8+i*stride, 16)
+        put(k, nodes[k]["type"], "_region", rx+positions[i], top_y)
     if rows or shared:
         put("_vpc", "vpc", "_region", vx, vy, vw, vh)
     for i, k in enumerate(sorted(shared, key=lambda k: SHARED.index(nodes[k]["type"]))):
-        put(k, nodes[k]["type"], "_vpc", vx+8, vy+8+i*16)
+        put(k, nodes[k]["type"], "_vpc", vx+8, vy+4+i*shared_pitch)
     for i, (zone, row) in enumerate(sorted(rows.items())):
-        ay = vy+4+i*48
+        ay = vy+4+i*row_pitch
         az = f"_az{i}"
-        put(az, "az1", "_vpc", ax, ay, aw, 44, f"Availability Zone ({zone})")
+        put(az, "az1", "_vpc", ax, ay, aw, row_pitch-4, f"Availability Zone ({zone})")
         sx = ax+4
         for subnet, width in widths.items():
             group = az+subnet
             if row[subnet]:
-                put(group, "pub1" if subnet == "public" else "priv1", az, sx, ay+8, width, 32)
+                put(group, "pub1" if subnet == "public" else "priv1", az, sx, ay+4, width, subnet_height)
+            left = sx+insets[subnet]
             for j, k in enumerate(row[subnet]):
-                x, y = sx+8+j*24+(8 if asg else 0), ay+20
+                size = slots[subnet][j]
+                x = left + (4 if size == 16 else 0)
+                y = ay + 4 + (subnet_height - 4)//2
+                left += size+4
                 parent = group
                 if "role" in nodes[k]:
+                    x += 4
                     parent = "_db"+k
-                    put(parent, "db-primary", group, x-4, y-8, 16, 24, f"RDS ({nodes[k]['role']})")
+                    put(parent, "db-primary", group, x-8, y-4, 16, 12, f"RDS ({nodes[k]['role']})")
                 put(k, nodes[k]["type"], parent, x, y)
             if width:
                 sx += width+4
@@ -169,7 +205,17 @@ def layout(nodes, edges, region, asg):
         if any(boxes[k][2] == x and min(ys) <= boxes[k][3] <= max(ys)
                for k in nodes if k not in members):
             raise ValueError("Non-member in ASG column")
-        put("_asg", "asg", "_vpc", x-4, min(ys)-8, 16, max(ys)-min(ys)+24)
+        put("_asg", "asg", "_vpc", x-4, min(ys)-4, 16, max(ys)-min(ys)+12)
+    # A trailing support service can face the right port of its framed client
+    # without spreading the rest of the regional row or growing the Region.
+    if top and rows:
+        k = top[-1]
+        clients = [boxes[a][2] for _, _, a, b in edges
+                   if b == k and nodes[a]["type"] == "ec2"]
+        if clients and nodes[k]["type"] in ("secrets", "cloudwatch"):
+            x = min(rx+rw-8, max(clients)+16)
+            if x > boxes[k][2]:
+                put(k, nodes[k]["type"], "_region", x, top_y)
     return boxes
 
 def assign_ports(nodes, boxes, edges):
@@ -184,10 +230,16 @@ def assign_ports(nodes, boxes, edges):
             for dx, dy in DIRECTIONS:
                 if dy == 1 and source == a:
                     continue  # Never exit through a service label.
+                # A compact frame header directly above the icon blocks a top port.
+                if dy == -1 and any(w > 4 and gy+4 == y and gx <= x < gx+16
+                                    for _, _, gx, gy, w, _, _ in boxes.values()):
+                    continue
                 side = (source, dx, dy)
                 count = len(sides.get(side, ()))
                 if count < 3:
                     score = dx*(tx-x) + dy*(ty-y) - count*12
+                    if nodes[source]["type"] == "igw" and tx > x and dx == 1:
+                        score += abs(ty-y)+20
                     if replication and dx == 1:
                         score += abs(ty-y)+20
                     options.append((score, side, ty if dx else tx))
@@ -214,23 +266,28 @@ class Router:
     def __init__(self, boxes, ports):
         self.blocked, self.segments, self.used = set(), set(), set()
         self.right = self.bottom = 0
-        for _, _, x, y, w, h, label in boxes.values():
+        for kind, _, x, y, w, h, label in boxes.values():
             self.right = max(self.right, x+w+8)
             self.bottom = max(self.bottom, y+h+8)
             if w == 4:
                 self.block(x-1, y-1, x+5, y+5)
-                self.block(x-4, y+4, x+8, y+6)
+                pad = 1 if kind == "rds" else 2 if kind == "ec2" else 4
+                self.block(x-pad, y+4, x+4+pad, y+6)
             else:
-                self.block(x, y, x+min(w, max(16, len(label or "")+1)), y+3)
+                title = {"db-primary": 13, "priv1": 11, "pub1": 11, "az1": 24}.get(kind, max(16, len(label or "")+1))
+                self.block(x, y, x+min(w, title), y+3)
                 for i in (x, x+w):
                     for j in range(y, y+h):
                         self.reserve((i,j), (i,j+1))
                 for j in (y, y+h):
                     for i in range(x, x+w):
                         self.reserve((i,j), (i+1,j))
+        self.short = {p for p, direction, _, _ in ports.values()
+                      if any(kind == "rds" and p[0] == x+4 and y < p[1] < y+4
+                             for kind, _, x, y, *_ in boxes.values())}
         # Reserve the approach to every port before routing earlier edges.
         for p, direction, _, _ in ports.values():
-            for i in range(3):
+            for i in range(2 if p in self.short else 3):
                 self.blocked.add(step(p, direction, i))
 
     def block(self, left, top, right, bottom):
@@ -242,7 +299,10 @@ class Router:
     def route(self, first, last):
         p, out = first[:2]
         q, back = last[:2]
-        start, end = step(p,out,3), step(q,back,3)
+        # Short facing approaches overlap before the search can start.
+        if any(step(p, out, n) == q and step(q, back, n) == p for n in (4, 5)):
+            return []
+        start, end = step(p,out,2 if p in self.short else 3), step(q,back,2 if q in self.short else 3)
         inward = (-back[0], -back[1])
         # Direction is part of the state because turns have a cost.
         queue = [(0, 0, start, out)]
@@ -257,7 +317,7 @@ class Router:
             if cost != costs[state]:
                 continue
             if pos == end:
-                total = cost + 6*(direction != inward)
+                total = cost + 2*(direction != inward)
                 if total < best:
                     best, finish = total, state
                 continue
@@ -266,7 +326,7 @@ class Router:
                 if (nxt in self.blocked or (pos,nxt) in self.segments or
                         not (0 <= nxt[0] <= self.right and 0 <= nxt[1] <= self.bottom)):
                     continue
-                price = cost + 1 + 6*(direction != d) + 18*(nxt in self.used)
+                price = cost + 1 + 2*(direction != d) + 2*(nxt in self.used)
                 if price < costs.get((nxt,d), float("inf")):
                     costs[nxt,d] = price
                     prev[nxt,d] = state
@@ -333,8 +393,12 @@ def generate(spec):
         geo = ET.SubElement(edge, "mxGeometry", relative="1", **{"as":"geometry"})
         if corners:
             points = ET.SubElement(geo, "Array", **{"as":"points"})
+            # The block arrow and rounded bend consume about 12 px of a
+            # 20 px side approach. Leave one full dot of visible straight line.
+            clearance = 3 if (first[0] in router.short and last[0] in router.short
+                              and len(corners) == 2 and corners[0][0] == corners[1][0]) else 0
             for x,y in corners:
-                ET.SubElement(points, "mxPoint", x=str(10*x), y=str(10*y))
+                ET.SubElement(points, "mxPoint", x=str(10*x+clearance), y=str(10*y))
     ET.indent(doc)
     return ET.ElementTree(doc)
 
