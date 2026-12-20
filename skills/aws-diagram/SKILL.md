@@ -12,7 +12,7 @@ description: AWS の構成図を公式アイコンと draw.io で作成・編集
 1. **PowerShell 7 (`pwsh`)** — セットアップに必要。未導入なら PowerShell 7 を導入する。スクリプトは Windows PowerShell 5.1 では実行できない。
 2. **draw.io Desktop** — このスキルの実行ごとに、作図・編集・書き出しを始める前に「環境の準備」を実施する。未導入なら必ず導入し、サンプルの書き出しに成功してから先に進む。
 3. **検証ランタイム** — `validate.ps1` の既定（`-Runtime auto`）は **`uv` (0.8.0+) → `python` (3.9+) → `node` (20+)** の順に探す。Node.js を使う場合は先に `npm ci --prefix ./scripts` を実行して `saxes` を導入する。
-4. **一時ファイル** — 確認用スクリプトや一時コピーはリポジトリ外（Windows は `$env:TEMP`、macOS/Linux は `${TMPDIR:-/tmp}`）に作成し、作業後に削除する。
+4. **生成の診断** — 配線や配置の確認には `generate.py --debug` を使う。追加の Python コードは PowerShell の here-string から標準入力に渡せる。
 
 ## 環境の準備
 
@@ -78,16 +78,52 @@ uv run --no-project python ./scripts/generate.py ./architecture.json ./architect
 - リージョン外は `client route53 cloudfront waf iam`、VPC 共有は `alb igw`。サブネット内の `ec2 nat rds` には `"az":"ap-northeast-1a"` のように指定する。`subnet` は `public` または `private`。既定では nat だけが public。RDS の `role` は任意で `primary` または `standby`。
 - その他の対応型は `s3 cloudwatch secrets lambda api_gateway dynamodb sqs sns ecs`。既定はリージョン内の上段。サブネット内に配置する場合だけ `az` を指定する。サービスの配置可否や接続の意味はモデルが確認する。
 
+### 配置と配線の診断
+
+スキルのディレクトリから実行する。出力パスは省略でき、その場合は図面を書き込まず、標準出力に JSON を返す。通常どおり入力と出力を両方指定して `--debug` を付けると図面も生成する。
+
+```powershell
+python ./scripts/generate.py ./architecture.json --debug
+python -m scripts.generate ./architecture.json --debug
+```
+
+JSON には配置矩形、ポート、配線済みの接続、区画別の障害セル、確保済みの線分が入る。配線失敗時は終了コード 2 で、失敗した接続 ID、探索の開始・目標セル、到達セル、拒否された移動と理由も取得できる。座標の単位は 1 dot（10 px）。`routing.grid` の左上座標は `routing.grid_origin` にあり、`I` はアイコンと周囲の余白、`L` はラベル、`H` はグループ見出し、`P` はポート接近区画、`+` は到達セル、`!` は障害区画以外で拒否された移動先を示す。各セルの区画が重なる場合は `routing.blocked` で確認する。PowerShell でグリッドを表示するときは次を使う。
+
+```powershell
+$diagnostic = python ./scripts/generate.py ./architecture.json --debug | ConvertFrom-Json
+$diagnostic.routing.grid
+```
+
+内部関数を試す場合は同じディレクトリから通常の import を使える。PowerShell 5.1 と 7 の両方で、次の形なら一時ファイルや `Set-Content` が不要。非 ASCII のコードを渡すときにも対応するよう、パイプの文字コードを UTF-8 に指定する。
+
+```powershell
+& {
+    $OutputEncoding = [Text.UTF8Encoding]::new($false)
+    @'
+from scripts.generate import parse
+import json
+from pathlib import Path
+
+spec = json.loads(Path("architecture.json").read_text(encoding="utf-8-sig"))
+nodes, edges = parse(spec)
+print(len(nodes), len(edges))
+'@ | python -X utf8 -
+}
+```
+
 ## 機械検証
 
 編集可能な `.drawio.png` の書き出し後に、元の `.drawio` とともに次を実行する。スクリプトは uv 0.8.0 以上を優先し、利用できない場合は Python 3.9 以上、さらに Node.js 20 以上（`./scripts` で `npm ci` 済み）の順に探す。`-Runtime auto|python|node` で実行環境を指定できる。uv は必要に応じ Python を取得するため、未導入時はネットワークが必要。Python 版の検証本体に追加パッケージは不要。
 
 ```powershell
+pwsh -NoProfile -File ./scripts/export.ps1 ./architecture.drawio ./architecture.drawio.png
+pwsh -NoProfile -File ./scripts/export.ps1 ./architecture.drawio ./architecture.drawio.svg
 pwsh -NoProfile -File ./scripts/validate.ps1 ./architecture.drawio.png -Source ./architecture.drawio
 pwsh -NoProfile -File ./scripts/validate.ps1 ./architecture.drawio.png -Source ./architecture.drawio -Requirements ./requirements.json -LibraryDir ~/.cache/aws-diagram/libraries -Json
-drawio -x -f svg -e -o ./architecture.drawio.svg ./architecture.drawio
 pwsh -NoProfile -File ./scripts/validate.ps1 ./architecture.drawio.png -Source ./architecture.drawio -RenderedSvg ./architecture.drawio.svg
 ```
+
+`export.ps1` は図データを埋め込み、PNG は 400% で書き出す。新規の出力パスを指定する。draw.io の起動後にファイルをポーリングし、サイズと更新時刻の安定および PNG 終端または SVG の構文を確認してから出力先に移す。既定の待機時間は 60 秒で、`-TimeoutSeconds` で変更できる。実行ファイルの場所は `-DrawioPath` で指定できる。
 
 `-Source` は PNG の埋め込み図と元 XML の全ページを比較する。`-LibraryDir` はライブラリ内の SVG と埋め込み SVG のバイト一致を確認する。draw.io 組み込み図形は同一性を判定できず `UNKNOWN` とする。`.drawio` のみを指定した場合も XML を検査できるが、画像検査は未実施となる。`-Requirements` は ID に基づく必要要素・接続の確認用で、例えば次の JSON を使う。
 

@@ -4,7 +4,7 @@ import heapq
 import json
 import re
 import xml.etree.ElementTree as ET
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples/multi-az-web.drawio"
@@ -262,20 +262,25 @@ def step(p, d, length=1):
     return p[0]+length*d[0], p[1]+length*d[1]
 
 
+class RouteError(ValueError):
+    pass
+
+
 class Router:
     def __init__(self, boxes, ports):
         self.blocked, self.segments, self.used = set(), set(), set()
+        self.obstacles = defaultdict(set)
         self.right = self.bottom = 0
         for kind, _, x, y, w, h, label in boxes.values():
             self.right = max(self.right, x+w+8)
             self.bottom = max(self.bottom, y+h+8)
             if w == 4:
-                self.block(x-1, y-1, x+5, y+5)
+                self.block(x-1, y-1, x+5, y+5, "icon")
                 pad = 1 if kind == "rds" else 2 if kind == "ec2" else 4
-                self.block(x-pad, y+4, x+4+pad, y+6)
+                self.block(x-pad, y+4, x+4+pad, y+6, "label")
             else:
                 title = {"db-primary": 13, "priv1": 11, "pub1": 11, "az1": 24}.get(kind, max(16, len(label or "")+1))
-                self.block(x, y, x+min(w, title), y+3)
+                self.block(x, y, x+min(w, title), y+3, "heading")
                 for i in (x, x+w):
                     for j in range(y, y+h):
                         self.reserve((i,j), (i,j+1))
@@ -288,15 +293,49 @@ class Router:
         # Reserve the approach to every port before routing earlier edges.
         for p, direction, _, _ in ports.values():
             for i in range(2 if p in self.short else 3):
-                self.blocked.add(step(p, direction, i))
+                cell = step(p, direction, i)
+                self.block(*cell, *cell, kind="port")
 
-    def block(self, left, top, right, bottom):
-        self.blocked.update((x,y) for x in range(left,right+1) for y in range(top,bottom+1))
+    def block(self, left, top, right, bottom, kind="other"):
+        cells = {(x, y) for x in range(left, right+1) for y in range(top, bottom+1)}
+        self.blocked.update(cells)
+        self.obstacles[kind].update(cells)
+
+    def snapshot(self, reached=(), frontier=None, start=None, end=None):
+        reached = set(reached)
+        frontier = frontier or {}
+        frontier_cells = {b for (_, b), reasons in frontier.items() if "bounds" not in reasons}
+        marks = {"icon": "I", "label": "L", "heading": "H", "port": "P", "other": "#"}
+        grid = dict.fromkeys(reached, "+")
+        grid.update(dict.fromkeys(self.used, "o"))
+        for kind, cells in self.obstacles.items():
+            grid.update(dict.fromkeys(cells, marks[kind]))
+        grid.update(dict.fromkeys(frontier_cells - self.blocked - reached, "!"))
+        if start is not None:
+            grid.update({start: "S", end: "T"})
+        left = min([0, *(x for x, _ in grid)])
+        top = min([0, *(y for _, y in grid)])
+        right = max([self.right, *(x for x, _ in grid)])
+        bottom = max([self.bottom, *(y for _, y in grid)])
+        return {
+            "bounds": [0, 0, self.right, self.bottom],
+            "blocked": {kind: sorted(cells) for kind, cells in sorted(self.obstacles.items())},
+            "reserved_segments": sorted((a, b) for a, b in self.segments if a < b),
+            "reached": sorted(reached),
+            "frontier": [{"from": a, "to": b, "reasons": sorted(reasons)}
+                         for (a, b), reasons in sorted(frontier.items())],
+            "grid_origin": [left, top],
+            "grid": ["".join(grid.get((x, y), ".") for x in range(left, right+1))
+                     for y in range(top, bottom+1)],
+            "legend": {**{mark: kind for kind, mark in marks.items()},
+                       ".": "open", "+": "reached", "o": "previous route",
+                       "!": "rejected move", "S": "search start", "T": "search target"},
+        }
 
     def reserve(self, a, b):
         self.segments.update(((a,b), (b,a)))
 
-    def route(self, first, last):
+    def route(self, first, last, *, diagnostic=None):
         p, out = first[:2]
         q, back = last[:2]
         # Short facing approaches overlap before the search can start.
@@ -333,7 +372,29 @@ class Router:
                     distance = abs(end[0]-nxt[0])+abs(end[1]-nxt[1])
                     heapq.heappush(queue, (price+distance, price, nxt, d))
         if not finish:
-            raise ValueError(f"No clear route between {p} and {q}")
+            reached = {pos for pos, _ in costs}
+            frontier = {}
+            for pos in reached:
+                for d in DIRECTIONS:
+                    nxt = step(pos, d)
+                    reasons = [kind for kind, cells in self.obstacles.items() if nxt in cells]
+                    if nxt in self.blocked and not reasons:
+                        reasons.append("blocked")
+                    if (pos, nxt) in self.segments:
+                        reasons.append("reserved_segment")
+                    if not (0 <= nxt[0] <= self.right and 0 <= nxt[1] <= self.bottom):
+                        reasons.append("bounds")
+                    if reasons:
+                        frontier[pos, nxt] = reasons
+            counts = Counter(reason for reasons in frontier.values() for reason in reasons)
+            closest = min(reached, key=lambda pos: (abs(pos[0]-end[0])+abs(pos[1]-end[1]), pos))
+            if diagnostic is not None:
+                diagnostic["failure"] = {"ports": [p, q], "start": start, "target": end,
+                                         "closest": closest, "rejections": dict(sorted(counts.items()))}
+                diagnostic["routing"] = self.snapshot(reached, frontier, start, end)
+            summary = ", ".join(f"{reason}={count}" for reason, count in sorted(counts.items()))
+            raise RouteError(f"No clear route between {p} and {q}: search {start} -> {end}; "
+                             f"reached {len(reached)} cells, closest {closest}; rejected moves: {summary}")
         path = []
         while finish:
             path.append(finish[0])
@@ -347,11 +408,22 @@ class Router:
                 if (a[0] != c[0] and a[1] != c[1])]
 
 
-def generate(spec):
+def generate(spec, *, diagnostic=None):
     nodes, edges = parse(spec)
     boxes = layout(nodes, edges, spec.get("region", "ap-northeast-1"), spec.get("asg", False))
+    if diagnostic is not None:
+        diagnostic["boxes"] = [
+            {"id": key, "kind": kind, "parent": parent, "rect": [x, y, w, h], "label": label}
+            for key, (kind, parent, x, y, w, h, label) in boxes.items()
+        ]
     ports = assign_ports(nodes, boxes, edges)
     router = Router(boxes, ports)
+    if diagnostic is not None:
+        diagnostic["ports"] = [
+            {"edge": edge, "node": node, "cell": cell, "direction": direction, "fraction": [u, v]}
+            for (edge, node), (cell, direction, u, v) in ports.items()
+        ]
+        diagnostic["routes"] = []
     templates = {c.get("id"): c for c in ET.parse(EXAMPLE).iter("mxCell")}
     doc = ET.Element("mxfile")
     page = ET.SubElement(doc, "diagram", name="AWS")
@@ -376,7 +448,14 @@ def generate(spec):
                       height=str(h*10), **{"as":"geometry"})
     for dashed, key, a, b in edges:
         first, last = ports[key,a], ports[key,b]
-        corners = router.route(first,last)
+        try:
+            corners = router.route(first, last, diagnostic=diagnostic)
+        except RouteError as exc:
+            if diagnostic is not None:
+                diagnostic["failure"].update(edge=key, source=a, target_node=b)
+            raise RouteError(f"{key} ({a} -> {b}): {exc}. Run with --debug for the grid.") from exc
+        if diagnostic is not None:
+            diagnostic["routes"].append({"edge": key, "source": a, "target": b, "corners": corners})
         u,v = last[2:]
         if v == 1:
             anchor = ET.SubElement(root, "mxCell", id="_anchor"+key, vertex="1", parent=b,
@@ -400,17 +479,32 @@ def generate(spec):
             for x,y in corners:
                 ET.SubElement(points, "mxPoint", x=str(10*x+clearance), y=str(10*y))
     ET.indent(doc)
+    if diagnostic is not None:
+        diagnostic["routing"] = router.snapshot()
     return ET.ElementTree(doc)
 
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
-    parser.add_argument("output", type=Path)
+    parser.add_argument("output", type=Path, nargs="?")
+    parser.add_argument("--debug", action="store_true", help="write routing diagnostics as JSON to stdout")
     args = parser.parse_args()
+    if args.output is None and not args.debug:
+        parser.error("output is required unless --debug is specified")
+    diagnostic = {} if args.debug else None
     try:
-        diagram = generate(json.loads(args.input.read_text(encoding="utf-8-sig")))
-        with args.output.open("xb") as stream:
-            diagram.write(stream, encoding="utf-8", xml_declaration=True)
+        diagram = generate(json.loads(args.input.read_text(encoding="utf-8-sig")), diagnostic=diagnostic)
+        if args.output is not None:
+            with args.output.open("xb") as stream:
+                diagram.write(stream, encoding="utf-8", xml_declaration=True)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        if diagnostic is not None:
+            print(json.dumps({"status": "error", "error": str(exc), **diagnostic}, indent=2))
         parser.error(str(exc))
+    if diagnostic is not None:
+        print(json.dumps({"status": "ok", **diagnostic}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

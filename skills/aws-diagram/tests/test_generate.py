@@ -14,6 +14,28 @@ def example(name):
 
 
 class GeneratorTests(unittest.TestCase):
+    def test_debug_preserves_generated_xml(self):
+        spec = example("multi-az-web")
+        diagnostic = {}
+        tree = generate.generate(spec, diagnostic=diagnostic)
+        self.assertEqual(ET.tostring(tree.getroot()), ET.tostring(generate.generate(spec).getroot()))
+        self.assertEqual(len(diagnostic["routes"]), len(spec["edges"]))
+        self.assertEqual(set(diagnostic["routing"]["blocked"]), {"icon", "label", "heading", "port"})
+        self.assertTrue(diagnostic["routing"]["grid"])
+        json.dumps(diagnostic)
+
+    def test_failed_route_reports_reachable_cells_and_reasons(self):
+        router = generate.Router({}, {})
+        router.right, router.bottom = 4, 2
+        router.block(2, 0, 2, 2, "label")
+        diagnostic = {}
+        with self.assertRaisesRegex(generate.RouteError, r"reached 6 cells.*label=3"):
+            router.route(((-3, 1), (1, 0)), ((7, 1), (-1, 0)), diagnostic=diagnostic)
+        self.assertEqual(diagnostic["failure"]["closest"], (1, 1))
+        routing = diagnostic["routing"]
+        self.assertEqual(routing["grid"][1], "S+L.T")
+        self.assertIn({"from": (1, 1), "to": (2, 1), "reasons": ["label"]}, routing["frontier"])
+
     def test_multi_az(self):
         spec = example("multi-az-web")
         tree = generate.generate(spec)
