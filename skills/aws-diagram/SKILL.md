@@ -12,7 +12,7 @@ description: AWS の構成図を公式アイコンと draw.io で作成・編集
 1. **PowerShell 7 (`pwsh`)** — セットアップに必要。未導入なら PowerShell 7 を導入する。スクリプトは Windows PowerShell 5.1 では実行できない。
 2. **draw.io Desktop** — このスキルの実行ごとに、作図・編集・書き出しを始める前に「環境の準備」を実施する。未導入なら必ず導入し、サンプルの書き出しに成功してから先に進む。
 3. **検証ランタイム** — `validate.ps1` の既定（`-Runtime auto`）は **`uv` (0.8.0+) → `python` (3.9+) → `node` (20+)** の順に探す。Node.js を使う場合は先に `npm ci --prefix ./scripts` を実行して `saxes` を導入する。
-4. **生成の診断** — 配線や配置の確認には `generate.py --debug` を使う。追加の Python コードは PowerShell の here-string から標準入力に渡せる。
+4. **生成の診断** — 配線や配置の確認には `generate.py --debug` または `node ./scripts/generate.js --debug` を使う。追加の Python コードは PowerShell の here-string から標準入力に渡せる。
 
 ## 環境の準備
 
@@ -54,13 +54,19 @@ pwsh -NoProfile -File ./scripts/install-drawio.ps1 -Portable -InstallDir "$env:L
 
 ## 新規作図は論理 JSON から生成する
 
-環境の準備後、対応する構成ではモデルは `architecture.json` だけを書く。座標・接続辺・途中点・XML は [generate.py](scripts/generate.py) が決める。既存図の部分修正は元の配置を維持する。
+環境の準備後、対応する構成ではモデルは `architecture.json` だけを書く。座標・接続辺・途中点・XML は [generate.py](scripts/generate.py) または [generate.js](scripts/generate.js) が決める。既存図の部分修正は元の配置を維持する。
 
-1. [2 AZ Web](examples/multi-az-web.json) または [サーバーレス](examples/serverless.json) を参考に要件に合うノードと接続を列挙する。例にしかないリソースを追加しない。
-2. スキルのディレクトリから次を実行する。Python 3.9 以上の標準ライブラリのみで動作する。uv がなければ先頭の `uv run --no-project` を外す。出力には新しいファイル名を使う。
+1. [2 AZ Web](examples/multi-az-web.json) または [サーバーレス](examples/serverless.json) または [CloudFront・S3・API・全体監視の SPA](examples/serverless-spa.json) を参考に要件に合うノードと接続を列挙する。例にしかないリソースを追加しない。
+2. スキルのディレクトリから環境に合う方法を一つ実行する。Python がない場合は Node.js 20 以上を使う。Python 版は Python 3.9 以上の標準ライブラリのみで動作する。uv がなければ先頭の `uv run --no-project` を外す。出力には新しいファイル名を使う。
 
 ```powershell
 uv run --no-project python ./scripts/generate.py ./architecture.json ./architecture.drawio
+```
+
+Node.js 版は検証器と依存パッケージを共有する。`saxes` が未導入なら初回に `npm ci --prefix ./scripts` を実行する。Python と uv は不要。入力 JSON、出力形式、既存ファイルの上書き防止は Python 版と共通。
+
+```powershell
+node ./scripts/generate.js ./architecture.json ./architecture.drawio
 ```
 
 3. 下記の手順で PNG・SVG を書き出し、両方を検証する。生成用 JSON と検証用 `requirements.json` は別形式。生成用 JSON を `-Requirements` に渡さない。下側に入る線の XML 上の終点はサービスの子接続点になる。
@@ -85,6 +91,8 @@ uv run --no-project python ./scripts/generate.py ./architecture.json ./architect
 ```powershell
 python ./scripts/generate.py ./architecture.json --debug
 python -m scripts.generate ./architecture.json --debug
+# Node.js 版
+node ./scripts/generate.js ./architecture.json --debug
 ```
 
 JSON には配置矩形、ポート、配線済みの接続、区画別の障害セル、確保済みの線分が入る。配線失敗時は終了コード 2 で、失敗した接続 ID、探索の開始・目標セル、到達セル、拒否された移動と理由も取得できる。座標の単位は 1 dot（10 px）。`routing.grid` の左上座標は `routing.grid_origin` にあり、`I` はアイコンと周囲の余白、`L` はラベル、`H` はグループ見出し、`P` はポート接近区画、`+` は到達セル、`!` は障害区画以外で拒否された移動先を示す。各セルの区画が重なる場合は `routing.blocked` で確認する。PowerShell でグリッドを表示するときは次を使う。
@@ -156,7 +164,7 @@ XML では、AWS グループと直下のサービスアイコンの間に四辺
 uv run --no-project python ./scripts/standoff.py ./architecture.drawio ./architecture-edited.drawio --edge EDGE_ID --service SERVICE_ID --offset-y 19 --fraction 0.5 --waypoint 540,780
 ```
 
-uv が利用できない場合は Python 3.9 以上の `python` で同じスクリプトを実行する。Node.js 版の `standoff.py` は未提供のため、**Python が無い環境では下側接続点の自動追加はできない**（基準図の `dns-anchor` / `waf-anchor` / `metrics-anchor` / `secret-anchor` を流用するか、XML を手動編集して後で描画結果を確認する）。入力は単一ページの非圧縮 XML とし、出力は別ファイルにする。`--offset-y` はアイコン下端から透明接続点上端までの図面単位であり、19 は例にすぎない。ラベルの描画位置を確認して決める。`--fraction` は辺の 1/4・1/2・3/4 を指定し、同じ辺の矢印の本数に応じた接続位置の規則に従う。途中点はエッジの親からの相対座標で `--waypoint X,Y` を必要な回数指定する。編集後は SVG を書き出して検証し、矢じりとラベルの間隔、線の重なり、実際の経路を確認する。不要な遠回りを避け、アイコンに入る直前の角丸と矢じりの間にも十分な直線区間を確保する。
+uv が利用できない場合は Python 3.9 以上の `python` で同じスクリプトを実行する。Node.js 版の `standoff.py` は未提供のため、Python がない場合は既存図に対するこの補助スクリプトだけ利用できない。新規生成時は `generate.js` も下側接続点を自動作成する。既存図では次の方法を使う（基準図の `dns-anchor` / `waf-anchor` / `metrics-anchor` / `secret-anchor` を流用するか、XML を手動編集して後で描画結果を確認する）。入力は単一ページの非圧縮 XML とし、出力は別ファイルにする。`--offset-y` はアイコン下端から透明接続点上端までの図面単位であり、19 は例にすぎない。ラベルの描画位置を確認して決める。`--fraction` は辺の 1/4・1/2・3/4 を指定し、同じ辺の矢印の本数に応じた接続位置の規則に従う。途中点はエッジの親からの相対座標で `--waypoint X,Y` を必要な回数指定する。編集後は SVG を書き出して検証し、矢じりとラベルの間隔、線の重なり、実際の経路を確認する。不要な遠回りを避け、アイコンに入る直前の角丸と矢じりの間にも十分な直線区間を確保する。
 
 ### Node.js モジュール
 
