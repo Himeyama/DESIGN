@@ -1,0 +1,13 @@
+{
+  "nodes": [
+    {"id": "user", "type": "client"},
+    {"id": "api", "type": "api_gateway"},
+    {"id": "handler", "type": "lambda"},
+    {"id": "table", "type": "dynamodb"}
+  ],
+  "edges": [
+    {"source": "user", "target": "api"},
+    {"source": "api", "target": "handler"},
+    {"source": "handler", "target": "table"}
+  ]
+}

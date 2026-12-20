@@ -1,0 +1,41 @@
+{
+  "region": "ap-northeast-1",
+  "asg": true,
+  "nodes": [
+    {"id": "client", "type": "client"},
+    {"id": "route53", "type": "route53"},
+    {"id": "waf", "type": "waf"},
+    {"id": "cloudfront", "type": "cloudfront"},
+    {"id": "s3", "type": "s3"},
+    {"id": "alb", "type": "alb"},
+    {"id": "igw", "type": "igw"},
+    {"id": "nat1", "type": "nat", "az": "ap-northeast-1a"},
+    {"id": "nat2", "type": "nat", "az": "ap-northeast-1c"},
+    {"id": "ec2a", "type": "ec2", "az": "ap-northeast-1a"},
+    {"id": "ec2c", "type": "ec2", "az": "ap-northeast-1c"},
+    {"id": "primary", "type": "rds", "az": "ap-northeast-1a", "role": "primary"},
+    {"id": "standby", "type": "rds", "az": "ap-northeast-1c", "role": "standby"},
+    {"id": "cloudwatch", "type": "cloudwatch"},
+    {"id": "secrets", "type": "secrets"},
+    {"id": "iam", "type": "iam"}
+  ],
+  "edges": [
+    {"source": "client", "target": "cloudfront"},
+    {"source": "cloudfront", "target": "s3"},
+    {"source": "cloudfront", "target": "alb"},
+    {"source": "alb", "target": "ec2a"},
+    {"source": "alb", "target": "ec2c"},
+    {"source": "ec2a", "target": "primary"},
+    {"source": "ec2c", "target": "primary"},
+    {"source": "client", "target": "route53", "dashed": true},
+    {"source": "cloudfront", "target": "waf", "dashed": true},
+    {"source": "ec2a", "target": "nat1", "dashed": true},
+    {"source": "ec2c", "target": "nat2", "dashed": true},
+    {"source": "nat1", "target": "igw", "dashed": true},
+    {"source": "nat2", "target": "igw", "dashed": true},
+    {"source": "primary", "target": "standby", "dashed": true},
+    {"source": "ec2a", "target": "cloudwatch", "dashed": true},
+    {"source": "ec2a", "target": "secrets", "dashed": true},
+    {"source": "ec2c", "target": "iam", "dashed": true}
+  ]
+}

@@ -5,6 +5,8 @@ description: AWS の構成図を公式アイコンと draw.io で作成・編集
 
 # AWS 構成図
 
+新規作図は環境の準備後に「新規作図は論理 JSON から生成する」を優先する。
+
 ## 実行経路チェックリスト
 
 1. **PowerShell 7 (`pwsh`)** — セットアップに必要。未導入なら PowerShell 7 を導入する。スクリプトは Windows PowerShell 5.1 では実行できない。
@@ -49,6 +51,32 @@ pwsh -NoProfile -File ./scripts/install-drawio.ps1 -Portable -InstallDir "$env:L
 - カスタム配置の場合は `-DrawioPath PATH` を指定する。draw.io が不足する場合や指定した処理が失敗した場合は終了コード 1 を返す。
 - `-SmokeOutput PATH` を付けると、描画確認用のサンプル PNG を保存できる。
 - 自動テストは PNG と埋め込みデータの基本的な整合性を確認するものであり、AWS 図形の描画、公式素材との対応、ラベルや経路の品質は保証しない。出力画像と個々の図形を納品前に目視確認する。
+
+## 新規作図は論理 JSON から生成する
+
+環境の準備後、対応する構成ではモデルは `architecture.json` だけを書く。座標・接続辺・途中点・XML は [generate.py](scripts/generate.py) が決める。既存図の部分修正は元の配置を維持する。
+
+1. [2 AZ Web](examples/multi-az-web.json) または [サーバーレス](examples/serverless.json) を参考に要件に合うノードと接続を列挙する。例にしかないリソースを追加しない。
+2. スキルのディレクトリから次を実行する。Python 3.9 以上の標準ライブラリのみで動作する。uv がなければ先頭の `uv run --no-project` を外す。出力には新しいファイル名を使う。
+
+```powershell
+uv run --no-project python ./scripts/generate.py ./architecture.json ./architecture.drawio
+```
+
+3. 下記の手順で PNG・SVG を書き出し、両方を検証する。生成用 JSON と検証用 `requirements.json` は別形式。生成用 JSON を `-Requirements` に渡さない。下側に入る線の XML 上の終点はサービスの子接続点になる。
+4. 未対応の構成や配線不能の場合は要件を削らず、理由を確認して既存の基準図や下記の個別作図手順を使う。生成済みの経路は固定なので、構成変更時は JSON を編集して再生成する。
+
+```json
+{
+  "nodes": [{"id":"user","type":"client"},{"id":"cdn","type":"cloudfront"},{"id":"bucket","type":"s3"}],
+  "edges": [{"source":"user","target":"cdn"},{"source":"cdn","target":"bucket"}]
+}
+```
+
+- `nodes` と `edges` は必須。ID は英字で始まる一意な文字列。接続の `id` は省略時に `edge-1` から入力順で付く。補助線は `"dashed":true`。主通信から順に直交配線し、曲がりや交差を減らす。自己接続は非対応で、各辺の上限は 3 本。下辺は到着専用。
+- 1 リージョン・最大 1 VPC。トップレベルの `region` は既定で `ap-northeast-1`。AZ は上下に並ぶ。`"asg":true` は同一列の全 EC2 を 1 つの Auto Scaling Group で囲む。
+- リージョン外は `client route53 cloudfront waf iam`、VPC 共有は `alb igw`。サブネット内の `ec2 nat rds` には `"az":"ap-northeast-1a"` のように指定する。`subnet` は `public` または `private`。既定では nat だけが public。RDS の `role` は任意で `primary` または `standby`。
+- その他の対応型は `s3 cloudwatch secrets lambda api_gateway dynamodb sqs sns ecs`。既定はリージョン内の上段。サブネット内に配置する場合だけ `az` を指定する。サービスの配置可否や接続の意味はモデルが確認する。
 
 ## 機械検証
 
@@ -126,7 +154,7 @@ node ./scripts/validate.mjs ./architecture.drawio --source ./architecture.drawio
 
 ## Multi-AZ Web の基準図
 
-CloudFront と ALB を入口にし、2 つの AZ に EC2・NAT Gateway と RDS MySQL を配置する構成では、[編集可能な基準図](examples/multi-az-web.drawio)を複製して始める。DNS と WAF は短い縦線、ALB は 2 つの AZ の間、EC2 と DB は AZ ごとに同じ列にある。Auto Scaling の枠は EC2 の列だけを囲む。まず要件との差分を確認し、AZ・リージョンの識別子、必要なサービス、矢印の向きを合わせる。**要件と一致し、機械検証（`validate.ps1` / `validate.mjs`）と目視確認を通過した場合は、複製した図をそのまま使える。**
+既存図を手動で流用する場合、CloudFront と ALB を入口にし、2 つの AZ に EC2・NAT Gateway と RDS MySQL を配置する構成では、[編集可能な基準図](examples/multi-az-web.drawio)を複製して始める。DNS と WAF は短い縦線、ALB は 2 つの AZ の間、EC2 と DB は AZ ごとに同じ列にある。Auto Scaling の枠は EC2 の列だけを囲む。まず要件との差分を確認し、AZ・リージョンの識別子、必要なサービス、矢印の向きを合わせる。**要件と一致し、機械検証（`validate.ps1` / `validate.mjs`）と目視確認を通過した場合は、複製した図をそのまま使える。**
 
 基準図の収録内容（XML を毎回読まずに差分判定するための対応表）:
 
