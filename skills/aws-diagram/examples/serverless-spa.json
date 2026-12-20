@@ -1,0 +1,103 @@
+{
+  "nodes": [
+    {
+      "id": "client",
+      "type": "client"
+    },
+    {
+      "id": "route53",
+      "type": "route53"
+    },
+    {
+      "id": "cloudfront",
+      "type": "cloudfront"
+    },
+    {
+      "id": "s3",
+      "type": "s3"
+    },
+    {
+      "id": "api_gateway",
+      "type": "api_gateway"
+    },
+    {
+      "id": "lambda",
+      "type": "lambda"
+    },
+    {
+      "id": "dynamodb",
+      "type": "dynamodb"
+    },
+    {
+      "id": "cloudwatch",
+      "type": "cloudwatch"
+    }
+  ],
+  "edges": [
+    {
+      "source": "client",
+      "target": "cloudfront",
+      "dashed": false
+    },
+    {
+      "source": "cloudfront",
+      "target": "s3",
+      "dashed": false
+    },
+    {
+      "source": "cloudfront",
+      "target": "api_gateway",
+      "dashed": false
+    },
+    {
+      "source": "api_gateway",
+      "target": "lambda",
+      "dashed": false
+    },
+    {
+      "source": "lambda",
+      "target": "dynamodb",
+      "dashed": false
+    },
+    {
+      "source": "client",
+      "target": "route53",
+      "dashed": true
+    },
+    {
+      "source": "client",
+      "target": "cloudwatch",
+      "dashed": true
+    },
+    {
+      "source": "route53",
+      "target": "cloudwatch",
+      "dashed": true
+    },
+    {
+      "source": "cloudfront",
+      "target": "cloudwatch",
+      "dashed": true
+    },
+    {
+      "source": "s3",
+      "target": "cloudwatch",
+      "dashed": true
+    },
+    {
+      "source": "api_gateway",
+      "target": "cloudwatch",
+      "dashed": true
+    },
+    {
+      "source": "lambda",
+      "target": "cloudwatch",
+      "dashed": true
+    },
+    {
+      "source": "dynamodb",
+      "target": "cloudwatch",
+      "dashed": true
+    }
+  ]
+}

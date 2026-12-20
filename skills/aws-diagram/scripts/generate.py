@@ -79,6 +79,34 @@ def flow_order(keys, edges):
             deps.discard(key)
 
 
+SPA_POSITIONS = {
+    "client": (8, 32), "route53": (8, 16), "cloudfront": (16, 32),
+    "s3": (28, 16), "api_gateway": (28, 32), "lambda": (40, 32),
+    "dynamodb": (52, 32), "cloudwatch": (40, 16),
+}
+SPA_PORTS = {
+    ("cloudfront", "s3"): (0, -1), ("s3", "cloudfront"): (-1, 0),
+    ("client", "cloudwatch"): (-1, 0), ("cloudwatch", "api_gateway"): (-1, 0),
+    ("cloudwatch", "lambda"): (0, 1), ("cloudwatch", "dynamodb"): (1, 0),
+}
+
+
+def is_spa(nodes):
+    kinds = {n["type"] for n in nodes.values()}
+    return (len(kinds) == len(nodes) and kinds <= SPA_POSITIONS.keys()
+            and not any("az" in n for n in nodes.values())
+            and {"client", "cloudfront", "s3", "api_gateway", "lambda", "dynamodb"} <= kinds)
+
+
+def spa_layout(nodes, region):
+    # Keep storage and monitoring out of the horizontal API request path.
+    boxes = {"_region": ("region", "1", 24, 4, 36, 36, f"Region ({region})")}
+    for key, node in nodes.items():
+        kind = node["type"]
+        boxes[key] = (kind, "1" if kind in GLOBAL else "_region", *SPA_POSITIONS[kind], 4, 4, None)
+    return boxes
+
+
 def layout(nodes, edges, region, asg):
     # Boxes are absolute until serialization. Keep AZ columns aligned across rows.
     boxes = {}
@@ -99,6 +127,9 @@ def layout(nodes, edges, region, asg):
             shared.append(key)
         else:
             top.append(key)
+
+    if is_spa(nodes) and not asg:
+        return spa_layout(nodes, region)
 
     top_y = 12 if rows or shared else 8
     vy_base = top_y+8 if top else 8
@@ -219,11 +250,18 @@ def layout(nodes, edges, region, asg):
     return boxes
 
 def assign_ports(nodes, boxes, edges):
+    spa = is_spa(nodes)
     sides = defaultdict(list)
     for _, key, a, b in edges:
         for source, target in ((a, b), (b, a)):
             x, y = boxes[source][2:4]
             tx, ty = boxes[target][2:4]
+            preferred = None
+            if spa:
+                pair = nodes[source]["type"], nodes[target]["type"]
+                preferred = SPA_PORTS.get(pair)
+                if preferred is None and "cloudwatch" in pair and "s3" not in pair:
+                    preferred = (0, -1)
             options = []
             # Aligned databases use a side lane to bypass both labels and role headings.
             replication = nodes[source]['type'] == nodes[target]['type'] == 'rds' and x == tx
@@ -242,6 +280,8 @@ def assign_ports(nodes, boxes, edges):
                         score += abs(ty-y)+20
                     if replication and dx == 1:
                         score += abs(ty-y)+20
+                    if preferred == (dx, dy):
+                        score += 100
                     options.append((score, side, ty if dx else tx))
             if not options:
                 raise ValueError(f"No free ports on {source}")

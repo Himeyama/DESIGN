@@ -94,6 +94,9 @@ def diagrams(xml):
 
 def canonical(element):
     attributes = element.attrib
+    if element.tag == 'mxGeometry':
+        # draw.io omits zero coordinates on SVG export.
+        attributes = {k: v for k, v in attributes.items() if k not in ('x', 'y') or v != '0'}
     if element.tag == 'mxCell' and attributes.get('connectable') == '1':
         # draw.io omits the default value when re-encoding cells.
         attributes = {key: value for key, value in attributes.items() if key != 'connectable'}
@@ -102,7 +105,11 @@ def canonical(element):
 
 
 def style_map(style):
-    return dict(part.split('=', 1) for part in style.split(';') if '=' in part)
+    result = dict(part.split('=', 1) for part in style.split(';') if '=' in part)
+    match = re.search(r'(?:^|;)image=(data:image/svg\+xml;base64,[^;]*)', style)
+    if match:
+        result['image'] = match.group(1)
+    return result
 
 
 def number(value, default=0):
@@ -308,7 +315,7 @@ def check_graph(graph, report, page, library_hashes=None, max_whitespace=8):
             except (TypeError, ValueError):
                 add('FAIL', 'ports', 'Connection point data is invalid', ident)
             image = style.get('image', '')
-            if image.startswith('data:image/svg+xml;base64,') and library_hashes is not None:
+            if image.startswith(('data:image/svg+xml;base64,', 'data:image/svg+xml,')) and library_hashes is not None:
                 try:
                     digest = hashlib.sha256(base64.b64decode(image.split(',', 1)[1], validate=True)).hexdigest()
                     if digest not in library_hashes:

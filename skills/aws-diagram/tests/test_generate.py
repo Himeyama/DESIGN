@@ -14,6 +14,19 @@ def example(name):
 
 
 class GeneratorTests(unittest.TestCase):
+    def test_spa_monitoring_and_origins(self):
+        spec = example("serverless-spa")
+        tree = generate.generate(spec)
+        cells = {c.get("id"): c for c in tree.iter("mxCell")}
+        actual = []
+        for cell in cells.values():
+            if cell.get("edge") == "1":
+                target = cells[cell.get("target")]
+                actual.append((cell.get("source"), target.get("awsLabelAnchorFor", target.get("id"))))
+        self.assertCountEqual(actual, [(e["source"], e["target"]) for e in spec["edges"]])
+        self.assertEqual(cells["s3"].get("parent"), "_region")
+        self.assertEqual(cells["cloudfront"].get("parent"), "1")
+
     def test_debug_preserves_generated_xml(self):
         spec = example("multi-az-web")
         diagnostic = {}

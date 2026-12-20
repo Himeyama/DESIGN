@@ -15,6 +15,9 @@ export function style(cell) {
   const result = Object.fromEntries(entries);
   const image = /(?:^|;)image=(data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+)(?:;|$)/.exec(attr(cell, 'style', ''));
   if (image) result.image = image[1];
+  if (result.image?.startsWith('data:image/svg+xml,')) {
+    result.image = svgDataPrefix + result.image.split(',')[1];
+  }
   return result;
 }
 export const isGroup = s => (s.shape ?? '').startsWith('mxgraph.aws4.group');

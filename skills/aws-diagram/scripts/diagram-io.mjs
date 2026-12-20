@@ -64,6 +64,7 @@ export function writeXml(node) {
 
 export function canonical(node) {
   const attributes = Object.entries(node.attributes)
+    .filter(([key, value]) => !(node.name === 'mxGeometry' && ['x', 'y'].includes(key) && value === '0'))
     .filter(([key, value]) => !(node.name === 'mxCell' && key === 'connectable' && value === '1'))
     .sort(([a], [b]) => (a < b ? -1 : a === b ? 0 : 1));
   return [node.name, attributes, textContent(node).trim(), children(node).map(canonical)];
