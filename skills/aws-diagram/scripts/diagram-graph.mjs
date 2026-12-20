@@ -172,19 +172,11 @@ function checkSpacing(index, rectangles, groups, unit, maxWhitespace, add) {
     }
     const parentBounds = rectangles.get(parent);
     if (parentBounds && isGroup(style(index.get(parent)))) {
-      const all = siblings.map(([, rect]) => rect);
-      const union = [Math.min(...all.map(r => r[0])), Math.min(...all.map(r => r[1])),
-        Math.max(...all.map(r => r[2])), Math.max(...all.map(r => r[3]))];
       for (const [ident, rect] of siblings) {
         if (isService(style(index.get(ident))) && Math.min(...gaps(rect, parentBounds)) < unit - epsilon) {
           add('FAIL', 'service_padding', 'Service icon must be at least 1 gdot inside group ' + parent, ident);
         }
       }
-      gaps(union, parentBounds).forEach((gap, side) => {
-        if (gap > maxWhitespace * unit) add('WARN', 'group_whitespace',
-          ['left', 'top', 'right', 'bottom'][side] + ' margin to child rectangles is ' + format(gap / unit) +
-          ' gdot (threshold ' + maxWhitespace + '); review labels and routes', parent);
-      });
     }
     const icons = siblings.filter(([ident]) => isService(style(index.get(ident))));
     for (const axis of [0, 1]) {
@@ -195,10 +187,12 @@ function checkSpacing(index, rectangles, groups, unit, maxWhitespace, add) {
         const [first, a] = ordered[i];
         for (const [second, b] of ordered.slice(i + 1)) {
           const gap = b[axis] - a[axis + 2];
-          if (gap <= maxWhitespace * unit || !aligned(a, b)) continue;
+          if (!aligned(a, b) || (gap < 0 && axis === 1)) continue;
           if (!ordered.some(([, c]) => a[axis + 2] < c[axis] && c[axis] < b[axis] && aligned(a, c))) {
-            add('WARN', 'service_whitespace', ['horizontal', 'vertical'][axis] + ' gap to ' + second +
-              ' is ' + format(gap / unit) + ' gdot (threshold ' + maxWhitespace + '); review labels and routes', first);
+            if (gap < unit - epsilon || !onGrid(gap, unit)) {
+              add('FAIL', 'service_spacing', ['horizontal', 'vertical'][axis] + ' gap to ' + second +
+                ' must be at least 1 gdot in whole units', first);
+            }
           }
         }
       }
@@ -281,6 +275,18 @@ function checkConnections(index, rectangles, add) {
       }
     }
     if (source && target) {
+      // Without a fixed entry or waypoints, vertically aligned services below
+      // the target normally route straight into the target's bottom label.
+      if (isService(style(source)) && isService(style(target)) && attr(target, 'value', '').trim() &&
+          s.endArrow !== 'none' && s.entryX == null && s.entryY == null &&
+          !children(geometry(cell), 'Array').some(array => attr(array, 'as') === 'points' && children(array, 'mxPoint').length)) {
+        try {
+          const a = bounds(source, index), b = bounds(target, index);
+          if (a[1] >= b[3] && Math.min(a[2], b[2]) > Math.max(a[0], b[0])) {
+            add('FAIL', 'label_standoff', 'Implicit bottom arrowhead requires a child anchor below the service label', ident);
+          }
+        } catch { /* Geometry errors are reported in the cell checks. */ }
+      }
       const logical = index.get(attr(target, 'awsLabelAnchorFor')) ?? target;
       const from = serviceKind(source), to = serviceKind(logical);
       if ((to === 'route53' || (to === 'waf' && from === 'cloudfront')) && geometry(source) && geometry(logical)) {
@@ -303,6 +309,19 @@ function checkConnections(index, rectangles, add) {
       coords = children(geometry(cell), 'Array').filter(array => attr(array, 'as') === 'points')
         .flatMap(array => children(array, 'mxPoint')).map(p => [number(attr(p, 'x')) + ox, number(attr(p, 'y')) + oy]);
     } catch { continue; }
+    // Endpoint-to-waypoint segments are only candidates: draw.io may route
+    // them differently. The SVG check decides whether they actually collide.
+    if (coords.length) for (const [terminal, prefix, waypoint] of [[source, 'exit', coords[0]], [target, 'entry', coords.at(-1)]]) {
+      if (!terminal || !isService(style(terminal))) continue;
+      const rect = rectangles.get(id(terminal));
+      const x = Number(s[prefix + 'X']), y = Number(s[prefix + 'Y']);
+      if (!rect || s[prefix + 'X'] == null || s[prefix + 'Y'] == null || !Number.isFinite(x) || !Number.isFinite(y)) continue;
+      const [left, top, right, bottom] = rect;
+      const endpoint = [left + (right - left) * x, top + (bottom - top) * y];
+      const hit = (Math.abs(waypoint[0] - endpoint[0]) < epsilon && left <= endpoint[0] && endpoint[0] <= right && Math.max(Math.min(waypoint[1], endpoint[1]), top) < Math.min(Math.max(waypoint[1], endpoint[1]), bottom))
+        || (Math.abs(waypoint[1] - endpoint[1]) < epsilon && top <= endpoint[1] && endpoint[1] <= bottom && Math.max(Math.min(waypoint[0], endpoint[0]), left) < Math.min(Math.max(waypoint[0], endpoint[0]), right));
+      if (hit) add('WARN', 'terminal_icon_overlap', 'Terminal waypoint may cross or run along icon ' + id(terminal) + '; confirm rendered route', ident);
+    }
     for (let i = 1; i < coords.length; i++) {
       const a = coords[i - 1], b = coords[i];
       if (!distance(a, b) || (a[0] !== b[0] && a[1] !== b[1])) continue;
@@ -357,7 +376,9 @@ export function checkGraph(graph, report, page, hashes, maxWhitespace) {
       if (groupLabel(cell).startsWith('private subnet') && s.align !== 'left') {
         add('FAIL', 'subnet_heading_alignment', 'Private Subnet heading must be left-aligned beside its icon', ident);
       }
-      if (s.dashed !== '1' || s.grStroke === '0') add('FAIL', 'group_border', 'AWS group boundary must be visible and dashed', ident);
+      const hasStroke = s.grStroke !== '0' && s.strokeColor !== 'none';
+      const hasFill = s.fillColor && s.fillColor !== 'none';
+      if (!hasStroke && !hasFill) add('FAIL', 'group_border', 'AWS group requires a visible boundary or fill', ident);
     }
     if (attr(geom, 'relative') === '1') {
       const anchor = attr(cell, 'awsLabelAnchorFor');

@@ -85,8 +85,10 @@ function checkVertices(index, elements, offset, grid, add) {
       icons.set(ident + ':group-icon', icon);
       headers.push(icon);
     } else if (s.grIcon != null) add('UNKNOWN', 'rendered_group_icon', 'Group icon position is not supported', ident);
-    borders.push([ident, [x, y], [right, y]], [ident, [x, bottom], [right, bottom]],
-      [ident, [x, y], [x, bottom]], [ident, [right, y], [right, bottom]]);
+    if (s.grStroke !== '0' && s.strokeColor !== 'none') {
+      borders.push([ident, [x, y], [right, y]], [ident, [x, bottom], [right, bottom]],
+        [ident, [x, y], [x, bottom]], [ident, [right, y], [right, bottom]]);
+    }
   }
   for (const [ident, rect] of boxes) {
     const label = labels.get(ident), parent = attr(index.get(ident), 'parent');

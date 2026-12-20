@@ -82,7 +82,7 @@ Options:
   --requirements FILE    JSON file with required nodes/edges
   --library-dir DIR      draw.io XML libraries for matching embedded official SVGs
   --rendered-svg FILE    SVG export with embedded diagram (-e) for collision checks
-  --max-whitespace N     Warn above this many gdot (0.25-1000, default: 8)
+  --max-whitespace N     Deprecated compatibility option; no effect (0.25-1000)
   --json                 Output machine-readable JSON
   -h, --help             Show this help message
 

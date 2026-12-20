@@ -90,6 +90,18 @@ class ValidationTests(unittest.TestCase):
         codes = {r['code'] for r in report if r['status'] == 'FAIL'}
         self.assertTrue({'dns_as_proxy', 'waf_as_proxy', 'group_border'} <= codes)
 
+    def test_group_accepts_solid_border_or_filled_area(self):
+        for group_style, fails in (('strokeColor=#8C4FFF;dashed=0;fillColor=none;', False),
+                                   ('grStroke=0;fillColor=#E6F6F7;', False),
+                                   ('grStroke=0;fillColor=none;', True),
+                                   ('strokeColor=none;fillColor=none;', True)):
+            with self.subTest(style=group_style):
+                group = ('<mxCell id="group" vertex="1" parent="1" style="shape=mxgraph.aws4.group;'
+                         + group_style + '"><mxGeometry width="400" height="400"/></mxCell>')
+                report = []
+                validator.check_graph(validator.diagrams(XML.replace('</root>', group + '</root>'))[0], report, 1)
+                self.assertEqual(any(r['code'] == 'group_border' and r['status'] == 'FAIL' for r in report), fails)
+
     def test_rendered_icon_and_line_collisions(self):
         xml = XML.replace('</root>', '<mxCell id="group" vertex="1" parent="1" style="shape=mxgraph.aws4.group;dashed=1;"><mxGeometry x="0" y="0" width="400" height="200"/></mxCell><mxCell id="edge1" edge="1" parent="1" source="service" target="service"><mxGeometry relative="1"/></mxCell><mxCell id="edge2" edge="1" parent="1" source="service" target="service"><mxGeometry relative="1"/></mxCell></root>')
         graph = validator.diagrams(xml)[0]
@@ -122,20 +134,20 @@ class ValidationTests(unittest.TestCase):
         validator.check_graph(validator.diagrams(xml)[0], report, 1)
         self.assertFalse(any(r['code'] == 'port_distribution' for r in report))
 
-    def test_whitespace_warnings_and_threshold(self):
-        second = ('<mxCell id="service2" parent="group" vertex="1" value="S3" '
-                  'style="shape=mxgraph.aws4.s3;fontSize=12;verticalLabelPosition=bottom;outlineConnect=0;points=' + PORTS + ';">'
-                  '<mxGeometry x="440" y="80" width="40" height="40"/></mxCell>')
+    def test_service_spacing_and_large_margins(self):
         group = '<mxCell id="group" parent="1" vertex="1" style="shape=mxgraph.aws4.group;dashed=1;grStroke=1;"><mxGeometry x="40" y="40" width="800" height="600"/></mxCell>'
-        xml = XML.replace('<mxCell id="service"', group + '<mxCell id="service"').replace('id="service" parent="1"', 'id="service" parent="group"').replace('</root>', second + '</root>')
-        graph = validator.diagrams(xml)[0]
-        report = []
-        validator.check_graph(graph, report, 1, max_whitespace=8)
-        codes = {r['code'] for r in report if r['status'] == 'WARN'}
-        self.assertTrue({'group_whitespace', 'service_whitespace'} <= codes)
-        report = []
-        validator.check_graph(graph, report, 1, max_whitespace=30)
-        self.assertFalse(any(r['code'] in ('group_whitespace', 'service_whitespace') for r in report))
+        for axis in ('horizontal', 'vertical'):
+            for gap, fails in ((40, False), (400, False), (20, True), (0, True), (-20, True)):
+                with self.subTest(axis=axis, gap=gap):
+                    x, y = (80 + gap, 80) if axis == 'horizontal' else (40, 120 + gap)
+                    second = (f'<mxCell id="service2" parent="group" vertex="1" value="S3" '
+                              f'style="shape=mxgraph.aws4.s3;fontSize=12;verticalLabelPosition=bottom;outlineConnect=0;points={PORTS};">'
+                              f'<mxGeometry x="{x}" y="{y}" width="40" height="40"/></mxCell>')
+                    xml = XML.replace('<mxCell id="service"', group + '<mxCell id="service"').replace('id="service" parent="1"', 'id="service" parent="group"').replace('</root>', second + '</root>')
+                    report = []
+                    validator.check_graph(validator.diagrams(xml)[0], report, 1)
+                    self.assertEqual(any(r['code'] == 'service_spacing' and r['status'] == 'FAIL' for r in report), fails)
+                    self.assertFalse(any(r['code'] in ('group_whitespace', 'service_whitespace') for r in report))
 
     def test_service_icon_requires_one_gdot_inside_group(self):
         group = ('<mxCell id="group" parent="1" vertex="1" style="shape=mxgraph.aws4.group;dashed=1;">'
@@ -246,6 +258,28 @@ class ValidationTests(unittest.TestCase):
             validator.check_rendered_svg(path, [graph], report)
             self.assertFalse(any(r['status'] == 'FAIL' for r in report))
 
+    def test_implicit_bottom_entry_requires_anchor(self):
+        sender = ('<mxCell id="sender" value="LB" parent="1" vertex="1" '
+                  'style="shape=mxgraph.aws4.network_load_balancer;">'
+                  '<mxGeometry x="40" y="240" width="40" height="40"/></mxCell>')
+        edge = ('<mxCell id="edge" edge="1" parent="1" source="sender" target="service" '
+                'style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#000000;{style}">'
+                '<mxGeometry relative="1">{points}</mxGeometry></mxCell>')
+        for style, points, expected in (('', '', True),
+                ('entryX=0;entryY=0.5;', '', False),
+                ('endArrow=none;', '', False),
+                ('', '<Array as="points"><mxPoint x="160" y="180"/></Array>', False)):
+            with self.subTest(style=style, points=points):
+                graph = validator.diagrams(XML.replace('</root>', sender + edge.format(style=style, points=points) + '</root>'))[0]
+                report = []
+                validator.check_graph(graph, report, 1)
+                self.assertEqual(any(r['code'] == 'label_standoff' and r['status'] == 'FAIL' for r in report), expected)
+                if expected:
+                    standoff.attach(graph, 'edge', 'service', 24)
+                    report = []
+                    validator.check_graph(graph, report, 1)
+                    self.assertFalse(any(r['code'] == 'label_standoff' and r['status'] == 'FAIL' for r in report))
+
     def test_route53_and_waf_use_bottom_standoffs_from_below(self):
         for name, shape, source in [('Route 53', 'route_53', 'client'), ('WAF', 'waf', 'CloudFront')]:
             with self.subTest(shape=shape):
@@ -316,14 +350,6 @@ class ValidationTests(unittest.TestCase):
                     validator.check_rendered_svg(path, [graph], report)
                     flagged = any(r['code'] == 'rendered_edge_detour' and r['status'] == 'WARN' for r in report)
                     self.assertEqual(flagged, expected)
-
-    def test_whitespace_checks_vertical_neighbors(self):
-        second = ('<mxCell id="service2" parent="1" vertex="1" value="S3" '
-                  'style="shape=mxgraph.aws4.s3;fontSize=12;verticalLabelPosition=bottom;outlineConnect=0;points=' + PORTS + ';">'
-                  '<mxGeometry x="40" y="520" width="40" height="40"/></mxCell>')
-        report = []
-        validator.check_graph(validator.diagrams(XML.replace('</root>', second + '</root>'))[0], report, 1)
-        self.assertTrue(any(r['code'] == 'service_whitespace' and 'vertical' in r['detail'] for r in report))
 
     def test_group_grid_padding_and_sibling_spacing(self):
         def group(ident, parent, x, y, width, height):
@@ -467,6 +493,20 @@ class ValidationTests(unittest.TestCase):
             self.assertEqual(failures(), {'rendered_icon_edge_overlap'})
             line.set('d', 'M 20 100 L 90 100 L 90 60 L 60 60 L 60 73')
             self.assertEqual(failures(), {'rendered_icon_overlap'})
+
+    def test_terminal_waypoints_warn_when_crossing_or_running_along_icon(self):
+        origin = '<mxCell id="origin" parent="1" vertex="1"><mxGeometry x="200" y="200" width="40" height="40"/></mxCell>'
+        for mode, point, expected in (('target', (60, 160), True), ('target', (60, 40), False),
+                                      ('source', (80, 160), True), ('source', (120, 100), False)):
+            with self.subTest(mode=mode, point=point):
+                terminals = 'source="origin" target="service"' if mode == 'target' else 'source="service" target="origin"'
+                port = 'entryX=0.5;entryY=0;' if mode == 'target' else 'exitX=1;exitY=0.5;'
+                edge = (f'<mxCell id="edge" parent="1" edge="1" {terminals} style="{port}">'
+                        f'<mxGeometry relative="1"><Array as="points"><mxPoint x="{point[0]}" y="{point[1]}"/>'
+                        '</Array></mxGeometry></mxCell>')
+                report = []
+                validator.check_graph(validator.diagrams(XML.replace('</root>', origin + edge + '</root>'))[0], report, 1)
+                self.assertEqual(any(r['code'] == 'terminal_icon_overlap' for r in report), expected)
 
     def test_xml_requires_standoff_for_labeled_bottom_arrow(self):
         xml = XML.replace('</root>',

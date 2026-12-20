@@ -231,8 +231,10 @@ def check_graph(graph, report, page, library_hashes=None, max_whitespace=8):
         if cell.get('vertex') == '1' and style.get('shape', '').startswith('mxgraph.aws4.group'):
             if group_label(cell).startswith('private subnet') and style.get('align') != 'left':
                 add('FAIL', 'subnet_heading_alignment', 'Private Subnet heading must be left-aligned beside its icon', ident)
-            if style.get('dashed') != '1' or style.get('grStroke') == '0':
-                add('FAIL', 'group_border', 'AWS group boundary must be visible and dashed', ident)
+            has_stroke = style.get('grStroke') != '0' and style.get('strokeColor') != 'none'
+            has_fill = style.get('fillColor') not in (None, '', 'none')
+            if not has_stroke and not has_fill:
+                add('FAIL', 'group_border', 'AWS group requires a visible boundary or fill', ident)
             if geom is not None and grid > 0:
                 try:
                     unit = grid * 4
@@ -362,9 +364,7 @@ def check_graph(graph, report, page, library_hashes=None, max_whitespace=8):
             except ValueError as error:
                 add('FAIL', 'geometry', str(error), ident)
 
-        threshold = max_whitespace * unit
-        # Compare declared rectangles, not rendered text or paths. Large spaces
-        # can be intentional routing corridors, so these are warnings only.
+        # Compare declared rectangles, not rendered text or paths.
         rectangles_by_parent = {}
         for cell in cells:
             geom = cell.find('mxGeometry')
@@ -412,9 +412,6 @@ def check_graph(graph, report, page, library_hashes=None, max_whitespace=8):
                                 if min(gaps) < unit - 1e-6:
                                     add('FAIL', 'service_padding',
                                         f'Service icon must be at least 1 gdot inside group {parent_id}', child.get('id'))
-                        for side, distance in margins.items():
-                            if distance > threshold:
-                                add('WARN', 'group_whitespace', f'{side} margin to child rectangles is {distance/unit:g} gdot (threshold {max_whitespace:g}); review labels and routes', parent_id)
                     except ValueError:
                         pass
             icons = [c for c in children if is_service(style_map(c[0].get('style', '')))]
@@ -430,8 +427,8 @@ def check_graph(graph, report, page, library_hashes=None, max_whitespace=8):
                             aligned = min(a[3], b[3]) > max(a[1], b[1])
                             gap = b[2] - a[4]
                             between = any(min(a[4], b[2]) < c[2] < max(a[4], b[2]) and min(a[3], c[3]) > max(a[1], c[1]) for c in ordered if c is not a and c is not b)
-                        if aligned and not between and gap > threshold:
-                            add('WARN', 'service_whitespace', f'{axis} gap to {b[0].get("id")} is {gap/unit:g} gdot (threshold {max_whitespace:g}); review labels and routes', a[0].get('id'))
+                        if aligned and not between and (gap >= 0 or axis == 'horizontal') and (gap < unit - 1e-6 or abs(gap/unit-round(gap/unit)) > 1e-6):
+                            add('FAIL', 'service_spacing', f'{axis} gap to {b[0].get("id")} must be at least 1 gdot in whole units', a[0].get('id'))
 
     # These checks use only topology and explicit intermediate waypoints. draw.io
     # may alter or add segments during rendering, so they cannot prove clearance.
@@ -502,6 +499,23 @@ def check_graph(graph, report, page, library_hashes=None, max_whitespace=8):
             except (ValueError, TypeError):
                 add('UNKNOWN', 'port_position', 'Explicit connection coordinates are required to check side positions', edge.get('id'))
         if src is not None and dst is not None:
+            # An unpinned, straight connection from below normally enters the
+            # bottom of the target and crosses its label.
+            edge_geom = edge.find('mxGeometry')
+            points = edge_geom.findall("./Array[@as='points']/mxPoint") if edge_geom is not None else []
+            if (is_service(style_map(src.get('style', ''))) and is_service(style_map(dst.get('style', '')))
+                    and dst.get('value', '').strip() and edge_style.get('endArrow', 'classic') != 'none'
+                    and 'entryX' not in edge_style and 'entryY' not in edge_style and not points):
+                try:
+                    sx, sy = position(src)
+                    tx, ty = position(dst)
+                    sg, tg = src.find('mxGeometry'), dst.find('mxGeometry')
+                    if (sy >= ty + number(tg.get('height'))
+                            and min(sx + number(sg.get('width')), tx + number(tg.get('width'))) > max(sx, tx)):
+                        add('FAIL', 'label_standoff',
+                            'Implicit bottom arrowhead requires a child anchor below the service label', edge.get('id'))
+                except (ValueError, AttributeError):
+                    pass
             source_kind = service_kind(src)
             target_service = by_id.get(dst.get('awsLabelAnchorFor'), dst)
             target_kind = service_kind(target_service)
@@ -533,6 +547,26 @@ def check_graph(graph, report, page, library_hashes=None, max_whitespace=8):
             coords = [(number(p.get('x')) + ox, number(p.get('y')) + oy) for p in points]
         except ValueError:
             continue
+        # draw.io may reroute terminal segments; confirm candidates in the SVG.
+        if coords:
+            for terminal, prefix, waypoint in ((src, 'exit', coords[0]), (dst, 'entry', coords[-1])):
+                if terminal is None or not is_service(style_map(terminal.get('style', ''))):
+                    continue
+                rect = next((r for r in rectangles if r[0] == terminal.get('id')), None)
+                try:
+                    if rect is None:
+                        continue
+                    x, y = float(edge_style[prefix + 'X']), float(edge_style[prefix + 'Y'])
+                    _, left, top, right, bottom = rect
+                    endpoint = (left + (right-left)*x, top + (bottom-top)*y)
+                    hit = (abs(waypoint[0]-endpoint[0]) < 1e-6 and left <= endpoint[0] <= right
+                           and max(min(waypoint[1], endpoint[1]), top) < min(max(waypoint[1], endpoint[1]), bottom)
+                           or abs(waypoint[1]-endpoint[1]) < 1e-6 and top <= endpoint[1] <= bottom
+                           and max(min(waypoint[0], endpoint[0]), left) < min(max(waypoint[0], endpoint[0]), right))
+                    if hit:
+                        add('WARN', 'terminal_icon_overlap', f'Terminal waypoint may cross or run along icon {terminal.get("id")}; confirm rendered route', edge.get('id'))
+                except (KeyError, ValueError):
+                    pass
         for a, b in zip(coords, coords[1:]):
             if a == b or (a[0] != b[0] and a[1] != b[1]):
                 continue
@@ -806,8 +840,9 @@ def check_rendered_svg(path, graphs, report):
                 group_headers[ident].append(icon)
             elif 'grIcon' in style:
                 add('UNKNOWN', 'rendered_group_icon', 'Group icon position is not supported', ident)
-            group_borders.extend(((ident, (x, y), (right, y)), (ident, (x, bottom), (right, bottom)),
-                                  (ident, (x, y), (x, bottom)), (ident, (right, y), (right, bottom))))
+            if style.get('grStroke') != '0' and style.get('strokeColor') != 'none':
+                group_borders.extend(((ident, (x, y), (right, y)), (ident, (x, bottom), (right, bottom)),
+                                      (ident, (x, y), (x, bottom)), (ident, (right, y), (right, bottom))))
         if cell.get('value'):
             label = rendered_label(ident)
             if label is not None:
@@ -1038,7 +1073,7 @@ def main():
     parser.add_argument('--requirements', help='JSON file containing required node/edge IDs and attributes')
     parser.add_argument('--library-dir', help='draw.io XML libraries for matching embedded official SVGs')
     parser.add_argument('--rendered-svg', help='SVG export with embedded diagram, for actual line collision checks')
-    parser.add_argument('--max-whitespace', type=float, default=8, help='Warn above this many gdot (default: 8)')
+    parser.add_argument('--max-whitespace', type=float, default=8, help='Deprecated compatibility option; no effect (0.25-1000)')
     parser.add_argument('--json', action='store_true', help='Output machine-readable JSON')
     args = parser.parse_args()
     try:
