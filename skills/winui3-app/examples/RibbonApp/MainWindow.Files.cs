@@ -20,11 +20,7 @@ public sealed partial class MainWindow
     readonly SemaphoreSlim saveGate = new(1, 1);
     string? savedPath;
     DateTime savedWriteTime;
-    string knownText = "";
-    string newLine = "\r\n";
     bool hasByteOrderMark;
-    int documentId;
-    long changeVersion;
     bool isDirty;
     bool dialogOpen;
     bool closeConfirmed;
@@ -35,25 +31,13 @@ public sealed partial class MainWindow
         SetDocument(null, "");
     }
 
-    void Editor_TextChanged(object sender, TextChangedEventArgs e)
+    void UpdateDirty()
     {
-        UpdateEditCommands();
-
-        // TextChanged は Text の代入後に遅れて届くため、フラグではなく内容で編集を判定する。
-        if (Editor.Text == knownText)
+        SetDirty(editorVersion != savedVersion);
+        if (isDirty)
         {
-            return;
+            ScheduleAutoSave();
         }
-
-        knownText = Editor.Text;
-        MarkChanged();
-    }
-
-    void MarkChanged()
-    {
-        changeVersion++;
-        SetDirty(true);
-        ScheduleAutoSave();
     }
 
     void SetDirty(bool value)
@@ -65,15 +49,11 @@ public sealed partial class MainWindow
 
     void SetDocument(string? path, string text)
     {
-        documentId++;
-        changeVersion++;
         savedPath = path;
         AutoSaveToggle.IsOn = false;
-        Editor.Text = text;
-        knownText = Editor.Text;
-        Editor.ClearUndoRedoHistory();
+        SetEditorDocument(text);
         SetDirty(false);
-        UpdateEditCommands();
+        UpdateEditCommands(false, false, false);
     }
 
     async Task<bool> OpenDocumentAsync(string path)
@@ -91,7 +71,6 @@ public sealed partial class MainWindow
 
             SetDocument(path, text);
             hasByteOrderMark = marked;
-            newLine = text.Contains("\r\n") ? "\r\n" : text.Contains('\n') ? "\n" : "\r\n";
             savedWriteTime = writeTime;
             SetStatus("開きました");
             return true;
@@ -103,10 +82,9 @@ public sealed partial class MainWindow
         }
     }
 
-    byte[] EncodeDocument()
+    byte[] EncodeDocument(string text)
     {
-        // TextBox は改行を \r で保持するため、元の改行に戻す。
-        string text = Editor.Text.Replace("\r\n", "\r").Replace("\n", "\r").Replace("\r", newLine);
+        // 改行は Monaco が読み込み時の種類を保つ。
         byte[] body = Encoding.UTF8.GetBytes(text);
         return hasByteOrderMark ? [.. Encoding.UTF8.GetPreamble(), .. body] : body;
     }
@@ -123,13 +101,13 @@ public sealed partial class MainWindow
                 return;
             }
 
+            EditorDocument document = await ReadEditorDocumentAsync();
             if (!overwriteExternalChange && HasExternalChange(path))
             {
                 throw new IOException("ファイルが他のアプリで変更または削除されています。");
             }
 
-            long version = changeVersion;
-            byte[] content = EncodeDocument();
+            byte[] content = EncodeDocument(document.Text);
             DateTime writeTime = await Task.Run(() => ReplaceFile(path, content));
             if (documentId != savingDocumentId)
             {
@@ -138,11 +116,8 @@ public sealed partial class MainWindow
 
             savedPath = path;
             savedWriteTime = writeTime;
-            SetDirty(changeVersion != version);
-            if (isDirty)
-            {
-                ScheduleAutoSave();
-            }
+            savedVersion = document.Version;
+            UpdateDirty();
         }
         finally
         {
@@ -267,7 +242,6 @@ public sealed partial class MainWindow
 
         SetDocument(null, "");
         hasByteOrderMark = false;
-        newLine = "\r\n";
         SetStatus("準備完了");
     }
 

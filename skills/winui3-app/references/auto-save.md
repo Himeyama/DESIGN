@@ -1,6 +1,6 @@
 # 自動保存スイッチ
 
-ファイルを編集するアプリに、タイトルバーの「自動保存」スイッチ、未保存マーク、遅延保存を付ける。動く実装は [RibbonApp](../examples/RibbonApp/) の `MainWindow.AutoSave.cs` と `MainWindow.Files.cs`。設計は [Chlorella](https://github.com/Himeyama/Chlorella) の自動保存を基にしている。
+ファイルを編集するアプリに、タイトルバーの「自動保存」スイッチ、未保存マーク、遅延保存を付ける。動く実装は [RibbonApp](../examples/RibbonApp/) の `MainWindow.AutoSave.cs`、`MainWindow.Files.cs`、`MainWindow.Editor.cs`。設計は [Chlorella](https://github.com/Himeyama/Chlorella) の自動保存を基にしている。
 
 設定画面のように変更を即時に確定する画面や、保存先のファイルを持たないアプリには付けない。
 
@@ -42,22 +42,23 @@
 
 ## 実装
 
-主な状態は、保存先、未保存か、変更番号、文書番号。変更番号は保存中に加わった編集を、文書番号は保存中の文書の切り替えを見分けるために使う。文書番号は、新規作成と読み込みのたびに 1 つ増やす。
+主な状態は、保存先、現在の版番号、保存した版番号、文書番号。2 つの版番号が違えば未保存とする。文書番号は保存中の文書の切り替えを見分けるために使い、新規作成と読み込みのたびに 1 つ増やす。本文と版番号は Monaco が持つ（[長文エディターの構成](monaco-editor.md#長文エディターの構成)）。
 
 ```csharp
 readonly DispatcherTimer autoSaveTimer = new() { Interval = TimeSpan.FromSeconds(5) };
 readonly SemaphoreSlim saveGate = new(1, 1);
 string? savedPath;
 DateTime savedWriteTime;
-long changeVersion;
+long editorVersion;
+long savedVersion;
 int documentId;
 bool isDirty;
 
-void MarkChanged()
+// エディターから版番号が届いたときと、保存が終わったときに呼ぶ。
+void UpdateDirty()
 {
-    changeVersion++;
-    SetDirty(true);
-    ScheduleAutoSave();
+    SetDirty(editorVersion != savedVersion);
+    if (isDirty) ScheduleAutoSave();
 }
 
 void ScheduleAutoSave()
@@ -96,7 +97,7 @@ async Task<bool> TryAutoSaveAsync()
 }
 ```
 
-保存処理は手動と自動で共有し、`SemaphoreSlim` で 1 つずつ実行する。順番を待った後に内容と変更番号を取り、書き終えたときに番号が同じ場合だけ未保存を解除する。
+保存処理は手動と自動で共有し、`SemaphoreSlim` で 1 つずつ実行する。順番を待った後に、本文と版番号を同じ時点で取り出す。書き終えたら、その版番号を保存済みとして記録する。保存中に編集が加わっていれば、現在の版番号と違うので未保存のまま残る。
 
 ```csharp
 async Task WriteDocumentAsync(string path, bool overwriteExternalChange)
@@ -107,21 +108,21 @@ async Task WriteDocumentAsync(string path, bool overwriteExternalChange)
     {
         // 順番を待つ間に別の文書へ切り替わっていたら、その内容を元のパスへ書かない。
         if (documentId != savingDocumentId) return;
+        EditorDocument document = await ReadEditorDocumentAsync();
         if (!overwriteExternalChange && File.GetLastWriteTimeUtc(path) != savedWriteTime)
         {
             throw new IOException("ファイルが他のアプリで変更または削除されています。");
         }
 
-        long version = changeVersion;
-        byte[] content = EncodeDocument();
+        byte[] content = EncodeDocument(document.Text);
         DateTime writeTime = await Task.Run(() => ReplaceFile(path, content));
 
         // 保存中に別の文書へ切り替わった場合、新しい文書の状態に触れない。
         if (documentId != savingDocumentId) return;
         savedPath = path;
         savedWriteTime = writeTime;
-        if (changeVersion == version) SetDirty(false);
-        else ScheduleAutoSave();
+        savedVersion = document.Version;
+        UpdateDirty();
     }
     finally
     {
@@ -147,7 +148,8 @@ static DateTime ReplaceFile(string path, byte[] content)
 ```
 
 - 元のファイルへ直接書かない。途中で失敗すると文書が壊れるため、同じフォルダーの一時ファイルに書いてから置き換える。
-- 編集内容は UI スレッドで取り出し、書き込みだけを別スレッドで行う。
+- 書き込みだけを別スレッドで行う。
+- 本文を取り出せなかったら例外にして保存をやめる。エディターの停止中に、空の内容で上書きしない。
 - 入力の確定待ちなどで保存を見送る場合は、その場で `ScheduleAutoSave()` を呼び直す。予約し直さないと、次の編集まで保存されない。
 
 スイッチの切り替え:
@@ -175,18 +177,12 @@ async void AutoSaveToggle_Toggled(object sender, RoutedEventArgs e)
 
 ### 変更の検出
 
-`TextBox.TextChanged` は `Text` の代入より後に非同期で発生する。読み込み中フラグを代入の前後で切り替えても、読み込みを編集と誤判定する。直前に把握した内容と比べる。
+Monaco では `model.getAlternativeVersionId()` を版番号に使う。元に戻して保存時と同じ内容になると番号も戻るので、未保存マークが自動で消える。読み込みで発生する変更は通知せず、読み込み後の番号を保存済みとして記録する。改行の種類は Monaco が保つ。BOM の有無はアプリ側で覚え、保存時に戻す。
 
-```csharp
-void Editor_TextChanged(object sender, TextChangedEventArgs e)
-{
-    if (Editor.Text == knownText) return;
-    knownText = Editor.Text;
-    MarkChanged();
-}
-```
+短い文章で `TextBox` を使う場合は、次の 2 点に注意する。
 
-読み込み時は `Editor.Text` に代入した直後に `knownText = Editor.Text` とする。`TextBox` は改行を `\r` に変えるので、読み込んだ文字列とは比べない。保存時は元の改行と BOM の有無に戻す。
+- `TextChanged` は `Text` の代入より後に非同期で発生する。読み込み中フラグでは編集と区別できないので、直前に把握した内容と比べる。
+- 改行が `\r` に変わる。保存時に元の種類へ戻す。
 
 ### 閉じる前の保存
 
@@ -214,5 +210,6 @@ async void AppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
 - 入力を続けても 5 秒ごとに保存される。
 - 読み取り専用にするか外部で書き換えると、スイッチがオフになり、理由とマークが残り、外部の内容は上書きされない。
 - オンのまま編集直後に閉じると、内容が保存されている。オフなら確認が出る。
+- 編集後に元に戻すと、未保存マークが消える。
 - ファイルを開いただけでは未保存にならない。改行と文字コードが変わらない。
 - 保存先に `.tmp` ファイルが残らない。

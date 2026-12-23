@@ -7,7 +7,7 @@
         <MicaBackdrop />
     </Window.SystemBackdrop>
 
-    <Grid KeyboardAcceleratorPlacementMode="Hidden">
+    <Grid x:Name="RootGrid" KeyboardAcceleratorPlacementMode="Hidden">
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Key="N" Modifiers="Control" Invoked="NewAccelerator_Invoked" />
             <KeyboardAccelerator Key="O" Modifiers="Control" Invoked="OpenAccelerator_Invoked" />
@@ -50,6 +50,7 @@
                     <Setter Property="BorderThickness" Value="0" />
                     <Setter Property="MinWidth" Value="56" />
                     <Setter Property="Height" Value="56" />
+                    <Setter Property="FontSize" Value="12" />
                     <Setter Property="Padding" Value="4,2" />
                     <Setter Property="AllowFocusOnInteraction" Value="False" />
                 </Style>
@@ -59,6 +60,7 @@
                     <Setter Property="BorderThickness" Value="0" />
                     <Setter Property="MinWidth" Value="56" />
                     <Setter Property="Height" Value="56" />
+                    <Setter Property="FontSize" Value="12" />
                     <Setter Property="Padding" Value="4,2" />
                     <Setter Property="AllowFocusOnInteraction" Value="False" />
                 </Style>
@@ -223,13 +225,6 @@
             </ScrollViewer>
         </Grid>
 
-        <TextBox x:Name="Editor" Grid.Row="2" Margin="8" AcceptsReturn="True" TextWrapping="Wrap"
-                 IsSpellCheckEnabled="False"
-                 ScrollViewer.VerticalScrollBarVisibility="Auto"
-                 ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                 TextChanged="Editor_TextChanged" SelectionChanged="Editor_SelectionChanged"
-                 AutomationProperties.AutomationId="Editor" AutomationProperties.Name="本文" />
-
         <Border Grid.Row="3" MinHeight="32" Padding="16,6"
                 BorderThickness="0,1,0,0"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
@@ -239,5 +234,9 @@
                        AutomationProperties.AutomationId="StatusText"
                        AutomationProperties.LiveSetting="Polite" />
         </Border>
+
+        <!-- UI Automation の探索は WebView2 で止まることがあるため、最後に置く。 -->
+        <WebView2 x:Name="EditorView" Grid.Row="2" DefaultBackgroundColor="Transparent"
+                  AutomationProperties.AutomationId="Editor" AutomationProperties.Name="本文" />
     </Grid>
 </Window>

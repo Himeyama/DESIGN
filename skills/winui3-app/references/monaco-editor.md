@@ -1,5 +1,14 @@
 # WinUI 3 に Monaco Editor を組み込む
 
+長文を編集する欄には、原則として Monaco を使う。文章、コード、ログなど、文書そのものを編集する画面が対象。検索、名前、短いメモなどの入力欄は `TextBox` のままにする。
+
+| 用途 | 参照 |
+| --- | --- |
+| ファイルを開いて保存する、長い文書 | [長文エディターの構成](#長文エディターの構成)、[RibbonApp](../examples/RibbonApp/) |
+| 言語機能付きの短い文書や設定 | この文書の JSON の例、[EditorApp](../examples/EditorApp/) |
+
+ビルド、仮想 HTTPS ホスト、初期化の順序は両方に共通する。
+
 通常の WinUI 3 画面では WebView2 に同梱した HTML を表示する。既存の Blazor Hybrid 画面では Razor の初回描画後に `IJSRuntime` で初期化する。以下は通常の WinUI 3 向けの単一文書の例。
 
 ## Web アセットをビルドする
@@ -213,6 +222,37 @@ void OnEditorClosed(object sender, WindowEventArgs args)
 JavaScript はオブジェクトをそのまま `postMessage` する。先に `JSON.stringify` すると C# の `WebMessageAsJson` で得られるルートは文字列になる。`PostWebMessageAsJson` へは C# 側で一度シリアライズした文字列を渡し、JS 側は `event.data` をオブジェクトとして読む。[WebView2 の JavaScript メッセージ API](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/javascript/webview)
 
 行番号と折り返しは `lineNumbers` と `wordWrap` で設定する。複数の文書では文書ごとにモデルを所有し、通知にも文書 ID を含める。C# から差分を適用して元に戻す履歴を保つ場合は `executeEdits()` と必要に応じて `pushUndoStop()` を使う。
+
+## 長文エディターの構成
+
+上の JSON の例は、1 文字ごとに全文を C# へ送る。長文では重くなるため、本文は Monaco だけが持ち、次のように分担する。
+
+| 場面 | やり取り |
+| --- | --- |
+| 開く | C# から本文と文書番号を送り、JS が読み込み後の版番号を返す |
+| 編集、選択 | JS から版番号、選択の有無、元に戻せるかだけを送る。同時に起きた変更は 1 回にまとめる |
+| 保存 | C# が `ExecuteScriptAsync` で本文と版番号を同時に取り出す |
+| リボンの操作 | C# から操作名を送り、JS が `editor.trigger` で実行する |
+
+- **版番号**: 未保存の判定には `getAlternativeVersionId()`、通知の順序の判定には増え続ける `getVersionId()` を使う。文書番号が違う通知は無視する。
+- **取り出しの失敗**: `ExecuteScriptAsync` は、スクリプトが失敗しても例外にならず `null` を返すことがある。結果の形と文書番号を確かめ、合わなければ保存しない。
+- **再読み込みの防止**: 本文が消えるため、`AreBrowserAcceleratorKeysEnabled` と `AreDefaultContextMenusEnabled` を `false` にし、最初の読み込み以外の移動を取り消す。
+- **プロセスの停止**: `ProcessFailed` で本文を持つプロセスの終了を受けたら、保存と自動保存を止めて知らせる。
+- **ショートカット**: Monaco にフォーカスがある間のキーは、WinUI の `KeyboardAccelerator` に届かない前提で作る。JS の `keydown` を `capture` で受け取り、`Ctrl+S` などを C# へ転送する。
+- **貼り付け**: リボンの貼り付けは、C# でクリップボードを読んで JS に渡す。ページから読むと許可の確認が必要になる。
+- **データの保存先**: WebView2 の既定では EXE の隣に作られる。`CoreWebView2Environment.CreateWithOptionsAsync` で `%LOCALAPPDATA%` の下を指定する。
+- **要素の順**: XAML では WebView2 を最後に書く。UI Automation の探索が WebView2 で止まり、後ろに書いたステータスバーが見つからないことを確認した。
+
+### 文章向けの設定
+
+- 言語機能が不要なら `monaco-editor/esm/vs/editor/edcore.main.js` を読み込む。JSON などのワーカーは要らず、`editor.worker.js` だけでよい。
+- `monaco-editor/esm/nls.messages.ja.js` を Monaco より先に読み込み、検索欄やメニューを日本語にする。
+- 文字サイズは Monaco の既定値（Windows では 14）のままにする。フォントは等幅にし、日本語用に `BIZ UDGothic` などを加える。
+- `wordWrap` をオンにし、ミニマップ、自動補完、括弧の自動入力、同じ語の強調を切る。
+- `unicodeHighlight` の各項目を切る。全角文字が、紛らわしい文字として枠で囲まれることがある。
+- `RootGrid.ActualThemeChanged` で `vs` と `vs-dark` を切り替える。
+
+7.6 MB・10 万行の文書で、起動から表示まで約 0.9 秒、保存まで約 0.4 秒だった（x64、Debug ビルド）。
 
 ## 配布ビルドで確認する
 

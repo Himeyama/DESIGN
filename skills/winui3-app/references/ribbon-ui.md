@@ -70,7 +70,7 @@
 | --- | --- |
 | 大きさ | 高さ 56、最小幅 56。文字が長ければ幅だけを広げる |
 | アイコン | `FontIcon` の既定（20） |
-| 文字 | 既定の本文サイズ（14）。2～5 文字程度の短い操作名 |
+| 文字 | 12。2～5 文字程度の短い操作名 |
 | アイコンと文字の間隔 | 4 |
 | ボタンの間隔 | 4 |
 | 本体の余白 | 左右 8、上下 2 |
@@ -94,6 +94,7 @@
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="MinWidth" Value="56" />
             <Setter Property="Height" Value="56" />
+            <Setter Property="FontSize" Value="12" />
             <Setter Property="Padding" Value="4,2" />
             <Setter Property="AllowFocusOnInteraction" Value="False" />
         </Style>
@@ -193,6 +194,8 @@ void ShowRibbon(UIElement panel, SelectorBarItem tab) =>
 ```
 
 ハンドラーでは `args.Handled = true` にする。コピーなど、入力欄が標準で処理するキーは登録しない。
+
+主コンテンツが WebView2（Monaco など）の場合は、その中にフォーカスがある間のキーを JavaScript でも受け取り、同じ処理へ転送する（[長文エディターの構成](monaco-editor.md#長文エディターの構成)）。
 
 ### 選択に応じて現れるタブ
 

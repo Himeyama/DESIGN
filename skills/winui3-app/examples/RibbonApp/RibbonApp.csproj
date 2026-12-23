@@ -15,6 +15,7 @@
     <EnableMsixTooling>true</EnableMsixTooling>
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <DefaultItemExcludes>$(DefaultItemExcludes);EditorSource/node_modules/**</DefaultItemExcludes>
     <Nullable>enable</Nullable>
     <Version>0.1.0</Version>
   </PropertyGroup>
@@ -24,6 +25,8 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.7.251107005" />
     <Manifest Include="$(ApplicationManifest)" />
     <Content Include="Assets\AppIcon.ico"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Web\**\*"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

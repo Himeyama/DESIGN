@@ -29,6 +29,7 @@ public sealed partial class MainWindow : Window
         InitializeDocumentTitle();
         InitializeRibbon();
         InitializeAutoSave();
+        InitializeEditor();
         InitializeFiles();
         _ = OpenStartupFileAsync();
     }
