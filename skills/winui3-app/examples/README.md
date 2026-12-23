@@ -7,6 +7,7 @@
 | [BlankApp](BlankApp/) | 空のコンテンツ領域を持つ最小構成。画面を追加する入口は `MainWindow.xaml` の `AppContent`。 |
 | [WebViewApp](WebViewApp/) | 起動時に [example.com](https://example.com/) を開く WebView2。再読み込みとナビゲーション結果の表示。 |
 | [EditorApp](EditorApp/) | Monaco による JSON の色分けと構文診断。サンプル文書の復元、読み取り専用切り替え、ホスト側での文字数表示。 |
+| [RibbonApp](RibbonApp/) | タイトルバーにタブを置いた[リボン UI](../references/ribbon-ui.md) と[自動保存スイッチ](../references/auto-save.md)を持つテキストエディター。起動引数で開くファイルを指定できる。 |
 
 共通仕様は .NET 8、Windows App SDK 1.7、x64、バージョン 0.1.0 です。タイトル文字とアイコンを省いたタイトルバー、下端のステータスバー、DPI に合わせた初期サイズを備えています。
 
@@ -20,6 +21,7 @@ Windows x64 と .NET 8 以降の SDK が必要です。非パッケージ構成�
 dotnet run --project .\BlankApp\BlankApp.csproj -p:Platform=x64
 dotnet run --project .\WebViewApp\WebViewApp.csproj -p:Platform=x64
 dotnet run --project .\EditorApp\EditorApp.csproj -p:Platform=x64
+dotnet run --project .\RibbonApp\RibbonApp.csproj -p:Platform=x64
 ```
 
 ## テンプレートとして使う

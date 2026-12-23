@@ -21,7 +21,7 @@ if ($LASTEXITCODE -ne 0) { throw "Skill download failed" }
 Set-Location -LiteralPath .\DESIGN
 ~~~
 
-取得した `skills/winui3-app/` をスキルのルートとして使う。[サンプル一覧](examples/README.md) から目的に合う BlankApp、WebViewApp、EditorApp を選び、ローカルのプロジェクトを開いて実装を参照する。動作を試す場合は各プロジェクトのフォルダーで一覧の手順に従ってビルド・実行する。
+取得した `skills/winui3-app/` をスキルのルートとして使う。[サンプル一覧](examples/README.md) から目的に合う BlankApp、WebViewApp、EditorApp、RibbonApp を選び、ローカルのプロジェクトを開いて実装を参照する。動作を試す場合は各プロジェクトのフォルダーで一覧の手順に従ってビルド・実行する。
 
 ## 展開・実行前チェック
 
@@ -43,8 +43,8 @@ SKILL.md と同じ階層に次の一式があることを確認する。欠落�
 
 - assets/WinUI3Template/ のプロジェクト、マニフェスト、App と MainWindow の XAML・コードビハインド、Assets/AppIcon.ico
 - scripts/ 直下の New-WinUI3App.ps1、pngs_to_ico.py、test-launch.ps1、capture-window.ps1、uia-click.ps1
-- references/ の coding-standards、troubleshooting、winui-blank-template、xaml-init-events、webview2、monaco-editor、hsis-installer の各 Markdown
-- examples/ の README.md、.gitignore と BlankApp、WebViewApp、EditorApp の各プロジェクト一式
+- references/ の coding-standards、troubleshooting、winui-blank-template、xaml-init-events、webview2、monaco-editor、ribbon-ui、auto-save、hsis-installer の各 Markdown
+- examples/ の README.md、.gitignore と BlankApp、WebViewApp、EditorApp、RibbonApp の各プロジェクト一式
 
 C# の実装・変更前に [コーディング規約](references/coding-standards.md) を読み、適用する。必要に応じて BlankApp の AppContent や WebView2・Monaco のサンプルと比較する。
 
@@ -114,7 +114,7 @@ git push origin refs/tags/v0.1.1
 
 ## ウィンドウの既定仕様
 
-- タイトルバーにはタイトル文字列とアイコンを表示しない。ドラッグ領域と Windows 標準の最小化・最大化・閉じるボタンを残す。`Window.Title` はタスクバーや Alt+Tab のウィンドウ名であり、タイトルバーにテキストを置くこととは別。
+- タイトルバーにはタイトル文字列とアイコンを表示しない。ドラッグ領域と Windows 標準の最小化・最大化・閉じるボタンを残す。`Window.Title` はタスクバーや Alt+Tab のウィンドウ名であり、タイトルバーにテキストを置くこととは別。リボンのタブ、自動保存スイッチ、編集中のファイル名は、この既定の例外として置ける。
 - アプリ下端にテキスト 1 行分のステータスバーを置く。主コンテンツと別の行にし、必要な状態や操作結果だけを表示する。長文は省略表示する。
 - 初期サイズは **960 × 640 有効ピクセル**を目安にする。同梱テンプレートはウィンドウの DPI から物理ピクセルに変換し、モニターの作業領域に収める。処理するのは初期化時だけとし、ユーザーのリサイズを妨げない。保存済みのサイズや起動状態がある場合はそれを優先する。
 - `app.manifest` の `<assembly>` 内に、既存の同じ設定がなければ次を追加し、Per-Monitor V2 を有効にする。既存の `<application>` や `<windowsSettings>` がある場合は中へ統合し、重複させない。
@@ -140,6 +140,8 @@ git push origin refs/tags/v0.1.1
 - 一覧などが残りの高さを使う場合は、親に `Grid` の `*` 行を用意する。画面全体を `ScrollViewer` で包み、その中にスクロールする一覧を重ねない。
 - 内容が収まるときはスクロールバーを出さない。あふれる場合は該当する領域だけスクロール可能にする。バーを隠して内容に到達できなくしない。
 - Windows の標準コントロールとテーマリソースを使い、キーボードとスクリーンリーダーでも操作できるようにする。
+- 編集操作が多く、タブに分けて上部へ並べる場合は [リボン UI](references/ribbon-ui.md) に従う。
+- ファイルを編集するアプリに自動保存を付ける場合は [自動保存スイッチ](references/auto-save.md) に従う。
 
 ## アイコンの選択と作成
 
