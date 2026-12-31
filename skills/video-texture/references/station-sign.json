@@ -1,0 +1,324 @@
+{
+ "white": [255, 255, 255],
+ "elements": [
+  {
+   "type": "rect",
+   "box": [
+    -20,
+    -20,
+    2908,
+    970
+   ],
+   "fixed": true
+  },
+  {
+   "type": "rect",
+   "box": [
+    709,
+    51,
+    940,
+    332
+   ],
+   "radius": 30,
+   "tex": "#ffd400"
+  },
+  {
+   "type": "rect",
+   "box": [
+    738,
+    91,
+    911,
+    298
+   ],
+   "radius": 10,
+   "tex": "#ffffff"
+  },
+  {
+   "type": "text",
+   "text": "JN",
+   "ink": "black",
+   "box": [
+    777,
+    99,
+    863,
+    165
+   ],
+   "tex": "#231f20",
+   "weight": 700
+  },
+  {
+   "type": "text",
+   "text": "13",
+   "ink": "black",
+   "box": [
+    777,
+    181,
+    879,
+    274
+   ],
+   "tex": "#231f20",
+   "weight": 600
+  },
+  {
+   "type": "text",
+   "text": "宿",
+   "ink": "black",
+   "box": [
+    1039.75,
+    48.75,
+    1273.75,
+    323.25
+   ],
+   "tex": "#231f20",
+   "weight": 900
+  },
+  {
+   "type": "text",
+   "text": "河",
+   "ink": "black",
+   "box": [
+    1361.0,
+    48.25,
+    1602.25,
+    327.25
+   ],
+   "tex": "#231f20",
+   "weight": 900
+  },
+  {
+   "type": "text",
+   "text": "原",
+   "ink": "black",
+   "box": [
+    1683.25,
+    64.75,
+    1920.25,
+    333.5
+   ],
+   "tex": "#231f20",
+   "weight": 900
+  },
+  {
+   "type": "text",
+   "text": "宿河原",
+   "box": [
+    2031,
+    76,
+    2272,
+    166
+   ],
+   "tex": "#231f20",
+   "weight": 900
+  },
+  {
+   "type": "text",
+   "text": "슈쿠가와라",
+   "box": [
+    2026,
+    219,
+    2464,
+    310
+   ],
+   "family": "'Noto Sans KR','Malgun Gothic'",
+   "tex": "#231f20",
+   "weight": 700
+  },
+  {
+   "type": "text",
+   "text": "しゅくがわら",
+   "ink": "black",
+   "box": [
+    1247,
+    379,
+    1709,
+    479
+   ],
+   "tex": "#231f20",
+   "weight": 800
+  },
+  {
+   "type": "poly",
+   "points": [
+    [
+     -14,
+     539
+    ],
+    [
+     2685,
+     541
+    ],
+    [
+     2840,
+     635
+    ],
+    [
+     2682,
+     728
+    ],
+    [
+     -46,
+     730
+    ]
+   ],
+   "tex": "#378640"
+  },
+  {
+   "type": "rect",
+   "box": [
+    1393,
+    539,
+    1554,
+    730
+   ],
+   "tex": "#ffd400"
+  },
+  {
+   "type": "text",
+   "text": "登",
+   "box": [
+    144,
+    579,
+    249,
+    692
+   ],
+   "ink": "white",
+   "tex": "#ffffff",
+   "weight": 900
+  },
+  {
+   "type": "text",
+   "text": "戸",
+   "box": [
+    278,
+    582,
+    378,
+    692
+   ],
+   "ink": "white",
+   "tex": "#ffffff",
+   "weight": 900
+  },
+  {
+   "type": "text",
+   "text": "久",
+   "box": [
+    2257,
+    552,
+    2403,
+    715
+   ],
+   "ink": "white",
+   "tex": "#ffffff",
+   "weight": 900
+  },
+  {
+   "type": "text",
+   "text": "地",
+   "box": [
+    2438,
+    558,
+    2576,
+    713
+   ],
+   "ink": "white",
+   "tex": "#ffffff",
+   "weight": 900
+  },
+  {
+   "type": "text",
+   "text": "Noborito",
+   "weight": 500,
+   "lockWeight": true,
+   "ink": "black",
+   "box": [
+    156,
+    786,
+    474,
+    861
+   ],
+   "tex": "#231f20"
+  },
+  {
+   "type": "text",
+   "text": "Shukugawara",
+   "weight": 500,
+   "lockWeight": true,
+   "ink": "black",
+   "box": [
+    1119,
+    781,
+    1820,
+    903
+   ],
+   "tex": "#231f20"
+  },
+  {
+   "type": "text",
+   "text": "Kuji",
+   "weight": 500,
+   "lockWeight": true,
+   "ink": "black",
+   "box": [
+    2434,
+    795,
+    2562,
+    873
+   ],
+   "tex": "#231f20"
+  },
+  {
+   "type": "rect",
+   "box": [
+    2575,
+    749,
+    2703,
+    894
+   ],
+   "radius": 15,
+   "fixed": true,
+   "tex": "#ffd400"
+  },
+  {
+   "type": "rect",
+   "box": [
+    2593,
+    767,
+    2685,
+    876
+   ],
+   "radius": 6,
+   "fixed": true,
+   "tex": "#ffffff"
+  },
+  {
+   "type": "text",
+   "text": "JN",
+   "ink": "black",
+   "box": [
+    2614,
+    775,
+    2664,
+    812
+   ],
+   "tex": "#231f20",
+   "fixed": true,
+   "weight": 700,
+   "lockWeight": true
+  },
+  {
+   "type": "text",
+   "text": "12",
+   "ink": "black",
+   "box": [
+    2607,
+    819,
+    2673,
+    872
+   ],
+   "tex": "#231f20",
+   "fixed": true,
+   "weight": 700,
+   "lockWeight": true
+  }
+ ]
+}

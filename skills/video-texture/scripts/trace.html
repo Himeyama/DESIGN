@@ -1,0 +1,248 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>trace</title>
+<style>
+  @font-face { font-family: "TraceJP"; src: url("/font/jp") format("truetype"); font-weight: 100 900; }
+</style>
+<script type="module">
+// spec.json の図形と文字を Canvas で描き、写真(target.png)との差が最小になるように合わせる
+const spec = await (await fetch("/spec.json")).json();
+const font = new FontFace("TraceJP", "url(/font/jp)", { weight: "100 900" });
+document.fonts.add(await font.load());
+const photo = await createImageBitmap(await (await fetch("/target.png")).blob(), { colorSpaceConversion: "none" });
+const W = photo.width, H = photo.height;
+const canvas = (w, h) => new OffscreenCanvas(w, h).getContext("2d", { willReadFrequently: true });
+const target = canvas(W, H);
+target.drawImage(photo, 0, 0);
+const pixels = target.getImageData(0, 0, W, H).data;
+const els = spec.elements;
+let blur = spec.blur ?? 3;
+
+// 文字の実際の墨の範囲。指定した箱に、墨の端がぴったり合うように伸縮して描く
+const inkCache = new Map();
+function ink(e) {
+  const key = `${e.weight}|${e.family}|${e.text}`;
+  if (!inkCache.has(key)) {
+    const c = canvas(8, 8);
+    c.font = `${e.weight} 200px ${e.family ?? "TraceJP"}`;
+    const m = c.measureText(e.text);
+    inkCache.set(key, [-m.actualBoundingBoxLeft, -m.actualBoundingBoxAscent, m.actualBoundingBoxRight, m.actualBoundingBoxDescent]);
+  }
+  return inkCache.get(key);
+}
+
+function draw(c, e, color) {
+  c.fillStyle = color ?? `rgb(${e.color ?? [128, 128, 128]})`;
+  if (e.type === "poly") {
+    c.beginPath();
+    e.points.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
+    c.fill();
+    return;
+  }
+  const [x0, y0, x1, y1] = e.box;
+  if (e.type === "rect") {
+    c.beginPath();
+    c.roundRect(x0, y0, x1 - x0, y1 - y0, e.radius ?? 0);
+    c.fill();
+    return;
+  }
+  const [l, t, r, b] = ink(e);
+  c.save();
+  c.translate(x0, y0);
+  c.scale((x1 - x0) / (r - l), (y1 - y0) / (b - t));
+  c.font = `${e.weight} 200px ${e.family ?? "TraceJP"}`;
+  c.fillText(e.text, -l, -t);
+  c.restore();
+}
+
+const bounds = (e) => e.type === "poly"
+  ? [Math.min(...e.points.map((p) => p[0])), Math.min(...e.points.map((p) => p[1])), Math.max(...e.points.map((p) => p[0])), Math.max(...e.points.map((p) => p[1]))]
+  : e.box;
+
+function render(c, x, y, sigma) {
+  c.save();
+  c.setTransform(1, 0, 0, 1, -x, -y);
+  c.filter = sigma ? `blur(${sigma}px)` : "none";
+  for (const e of els) draw(c, e);
+  c.restore();
+}
+
+function cost(region) {
+  const [x, y, w, h] = region;
+  const c = canvas(w, h);
+  render(c, x, y, blur);
+  const d = c.getImageData(0, 0, w, h).data;
+  let sum = 0;
+  // ぼかしで端が薄くなる分を除いて比べる
+  const m = Math.ceil(blur * 2);
+  for (let j = m; j < h - m; j += 2) {
+    for (let i = m; i < w - m; i += 2) {
+      const a = (j * w + i) * 4, b = ((j + y) * W + i + x) * 4;
+      for (let k = 0; k < 3; k++) sum += (d[a + k] - pixels[b + k]) ** 2;
+    }
+  }
+  return sum;
+}
+
+function regionOf(e) {
+  const [x0, y0, x1, y1] = bounds(e), pad = 50;
+  const x = Math.max(0, Math.floor(x0 - pad)), y = Math.max(0, Math.floor(y0 - pad));
+  return [x, y, Math.min(W, Math.ceil(x1 + pad)) - x, Math.min(H, Math.ceil(y1 + pad)) - y];
+}
+
+// 図形を黒と白で描いた2枚から、各画素に効く割合 a が分かる。写真 = 黒の絵 + a×色 を最小二乗で解く。
+// ぼけや、上に重なる図形もそのまま計算に入る
+function fitColors() {
+  // 同じ ink の図形は1色。まとめて解くと、ぼけた小さい字が薄くならない
+  const groups = new Map();
+  for (const e of els) {
+    const [x, y, w, h] = regionOf(e);
+    const shot = (color) => {
+      e.color = color;
+      const c = canvas(w, h);
+      render(c, x, y, blur);
+      return c.getImageData(0, 0, w, h).data;
+    };
+    const old = e.color ?? [128, 128, 128];
+    const black = shot([0, 0, 0]), white = shot([255, 255, 255]);
+    const num = [0, 0, 0], den = [0, 0, 0];
+    const m = Math.ceil(blur * 2);
+    for (let j = m; j < h - m; j += 2) {
+      for (let i = m; i < w - m; i += 2) {
+        const p = (j * w + i) * 4, q = ((j + y) * W + i + x) * 4;
+        for (let k = 0; k < 3; k++) {
+          const a = (white[p + k] - black[p + k]) / 255;
+          num[k] += a * (pixels[q + k] - black[p + k]);
+          den[k] += a * a;
+        }
+      }
+    }
+    e.color = old.map((v, k) => (den[k] > 1 ? Math.max(0, Math.min(255, Math.round(num[k] / den[k]))) : v));
+    if (e.ink) {
+      const g = groups.get(e.ink) ?? { num: [0, 0, 0], den: [0, 0, 0], members: [] };
+      for (let k = 0; k < 3; k++) { g.num[k] += num[k]; g.den[k] += den[k]; }
+      g.members.push(e);
+      groups.set(e.ink, g);
+    }
+  }
+  for (const g of groups.values()) {
+    const color = g.num.map((v, k) => Math.max(0, Math.min(255, Math.round(v / g.den[k]))));
+    for (const e of g.members) e.color = color;
+  }
+}
+
+function fitShape(e) {
+  const region = regionOf(e);
+  let best = cost(region);
+  const attempt = (set, value, old) => {
+    set(value);
+    const now = cost(region);
+    if (now < best) { best = now; return true; }
+    set(old);
+    return false;
+  };
+  const params = e.type === "poly"
+    ? e.points.flatMap((p) => [[p, 0], [p, 1]])
+    : [0, 1, 2, 3].map((i) => [e.box, i]);
+  for (const step of [16, 8, 4, 2, 1]) {
+    // 位置ごとずらす(幅と高さを保つ)
+    if (e.type !== "poly") {
+      for (const axis of [0, 1]) {
+        for (const s of [step, -step]) {
+          const move = (v) => { e.box[axis] += v; e.box[axis + 2] += v; };
+          for (let n = 0; n < 4; n++) {
+            move(s);
+            const now = cost(region);
+            if (now < best) best = now;
+            else { move(-s); break; }
+          }
+        }
+      }
+    }
+    for (const [arr, i] of params) {
+      for (const s of [step, -step]) {
+        for (let n = 0; n < 4; n++) {
+          const old = arr[i];
+          if (!attempt((v) => (arr[i] = v), old + s, old)) break;
+        }
+      }
+    }
+  }
+  if (e.type === "text" && !e.lockWeight) {
+    for (const w of [300, 400, 500, 600, 700, 800, 900]) attempt((v) => (e.weight = v), w, e.weight);
+  }
+}
+
+els.forEach((e) => { if (e.type === "text") e.weight ??= 700; });
+fitColors();
+for (let round = 0; round < 3; round++) {
+  for (const e of els) if (!e.fixed) fitShape(e);
+  fitColors();
+  // 写真のぼけ具合も合わせる(spec に blur があれば固定する。ぼけが大きすぎると細い字が太字に化ける)
+  if (spec.blur !== undefined) continue;
+  const all = [0, 0, W, H];
+  const tries = [1.5, 2, 3, 4, 5].map((s) => { blur = s; return [cost(all), s]; });
+  blur = tries.sort((a, b) => a[0] - b[0])[0][1];
+}
+
+async function png(c) {
+  return await c.canvas.convertToBlob({ type: "image/png" });
+}
+async function post(name, body) {
+  await fetch(`/save/${name}`, { method: "POST", body });
+}
+const out = canvas(W, H);
+render(out, 0, 0, 0);
+await post("traced.png", await png(out));
+
+// 写真との比較(同じぼけをかけて差を取る)
+const soft = canvas(W, H);
+render(soft, 0, 0, blur);
+const s = soft.getImageData(0, 0, W, H), diff = canvas(W, H).createImageData(W, H);
+let total = 0;
+for (let p = 0; p < s.data.length; p += 4) {
+  for (let k = 0; k < 3; k++) {
+    const d = Math.abs(s.data[p + k] - pixels[p + k]);
+    total += d;
+    diff.data[p + k] = Math.min(255, d * 4);
+  }
+  diff.data[p + 3] = 255;
+}
+const dc = canvas(W, H);
+dc.putImageData(diff, 0, 0);
+const scale = 1400 / W;
+const sheet = canvas(1400, Math.round(H * scale) * 3);
+[photo, soft.canvas, dc.canvas].forEach((im, i) => sheet.drawImage(im, 0, i * Math.round(H * scale), 1400, Math.round(H * scale)));
+await post("compare.png", await png(sheet));
+
+// 写真と重ねる。ぼかさないトレースを使い、半透明と、赤=写真/青緑=トレースの2通り
+const sharp = out.getImageData(0, 0, W, H).data;
+const mix = canvas(W, H).createImageData(W, H), two = canvas(W, H).createImageData(W, H);
+const luma = (d, p) => 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
+for (let p = 0; p < sharp.length; p += 4) {
+  for (let k = 0; k < 3; k++) mix.data[p + k] = (sharp[p + k] + pixels[p + k]) / 2;
+  two.data[p] = luma(pixels, p);
+  two.data[p + 1] = two.data[p + 2] = luma(sharp, p);
+  mix.data[p + 3] = two.data[p + 3] = 255;
+}
+const over = canvas(W, H * 2);
+over.putImageData(mix, 0, 0);
+over.putImageData(two, 0, H);
+await post("overlay.png", await png(over));
+
+// テクスチャ用: 地の色が白になるように色を直す(写真の暗さと色かぶりを除く)
+if (spec.white) {
+  const base = els[0].color;
+  for (const e of els) e.color = e.color.map((v, k) => Math.min(255, Math.round((v * spec.white[k]) / base[k])));
+  const hex = (v) => [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16));
+  // tex は公式の色など、テクスチャにだけ使う色。写真との比較には使わない
+  const shot = els.map((e) => e.color);
+  for (const e of els) if (e.tex) e.color = hex(e.tex);
+  const tex = canvas(W, H);
+  render(tex, 0, 0, 0);
+  await post("texture.png", await png(tex));
+  els.forEach((e, i) => (e.color = shot[i].map((v, k) => Math.round((v * base[k]) / spec.white[k]))));
+}
+await post("result.json", JSON.stringify({ blur, meanAbsDiff: total / (W * H * 3), white: spec.white, elements: els }, null, 1));
+await post("done", "");
+</script>

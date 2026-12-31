@@ -21,7 +21,8 @@ skills/
 ├── aws-diagram/            AWS 構成図の作成
 ├── log-design/             ログ設計
 ├── winui3-app/             WinUI3 デスクトップアプリ作成
-└── cloudformation-template/ AWS CloudFormation テンプレート設計
+├── cloudformation-template/ AWS CloudFormation テンプレート設計
+└── video-texture/          動画から 3D モデル用テクスチャを作成
 ```
 
 各スキルフォルダの構成：
